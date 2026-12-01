@@ -117,6 +117,7 @@ def run(
     stats_json: bool = False,
     stats_reset: bool = False,
     signoff: bool | None = None,
+    branch_trailer: bool | None = None,
     print_only: bool = False,
     temperature_override: float | None = None,
     style_override: str | None = None,
@@ -200,6 +201,7 @@ def run(
             context=context,
             sql_override=sql_override,
             signoff=signoff,
+            branch_trailer=branch_trailer,
             allow_secrets=allow_secrets,
             subscription_override=subscription_override,
         )
@@ -413,6 +415,16 @@ def run(
         elapsed = time.perf_counter() - start
         log.info("Commit message generated in %.2fs", elapsed)
         generator.record_elapsed(int(elapsed * 1000))
+
+    apply_branch = (
+        branch_trailer
+        if branch_trailer is not None
+        else config.get("branch_trailer", False)
+    )
+    if apply_branch:
+        from git_cai_cli.core.gitutils import append_branch
+
+        commit_message = append_branch(commit_message)
 
     apply_signoff = signoff if signoff is not None else config.get("signoff", False)
     if apply_signoff:

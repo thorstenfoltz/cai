@@ -90,6 +90,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "stats": False,
     "stats_db_path": "",  # empty → XDG default (see stats.resolve_db_path)
     "signoff": False,
+    "branch_trailer": False,
     "secret_scan": True,
     "secret_scan_exclude": [],
 }
@@ -560,6 +561,7 @@ def ordered_default_config(
         "stats",
         "stats_db_path",
         "signoff",
+        "branch_trailer",
         "secret_scan",
         "secret_scan_exclude",
     ]

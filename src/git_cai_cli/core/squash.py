@@ -20,6 +20,7 @@ from git_cai_cli.core.config import (
 )
 from git_cai_cli.core.gitutils import (
     _has_upstream,
+    append_branch,
     append_signoff,
     apply_diff_limit,
     commit_with_edit_template,
@@ -210,6 +211,7 @@ def squash_branch(
     context: str | None = None,
     sql_override: bool | None = None,
     signoff: bool | None = None,
+    branch_trailer: bool | None = None,
     allow_secrets: bool = False,
     subscription_override: bool | None = None,
 ) -> None:
@@ -263,6 +265,11 @@ def squash_branch(
     apply_cli_overrides(config, sql_override=sql_override)
 
     apply_signoff = signoff if signoff is not None else config.get("signoff", False)
+    apply_branch = (
+        branch_trailer
+        if branch_trailer is not None
+        else config.get("branch_trailer", False)
+    )
 
     from git_cai_cli.core import stats as stats_module
 
@@ -324,6 +331,8 @@ def squash_branch(
                 log.info("Commit message generated in %.2fs", elapsed)
                 generator.record_elapsed(int(elapsed * 1000))
 
+            if apply_branch:
+                msg = append_branch(msg)
             if apply_signoff:
                 try:
                     msg = append_signoff(msg)
@@ -419,6 +428,8 @@ def squash_branch(
         # The trailer is added before the editor opens — same as commit mode,
         # so the user sees (and can drop) it instead of it appearing only
         # after the squash commit was already written.
+        if apply_branch:
+            summary_message = append_branch(summary_message)
         if apply_signoff:
             try:
                 summary_message = append_signoff(summary_message)

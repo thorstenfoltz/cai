@@ -8,7 +8,7 @@ Covers ``get_git_identity`` and ``append_signoff`` in
 from unittest.mock import MagicMock
 
 import pytest
-from git_cai_cli.core.gitutils import append_signoff, get_git_identity
+from git_cai_cli.core.gitutils import append_branch, append_signoff, get_git_identity
 
 
 def _identity_runner(name: str, email: str):
@@ -146,3 +146,26 @@ def test_append_signoff_calls_get_git_identity_when_no_identity_passed(monkeypat
     out = append_signoff("Fix typo")
     assert called
     assert "Signed-off-by: Alice <alice@example.com>" in out
+
+
+def test_append_branch_goes_above_signoff():
+    msg = append_branch("feat: add x\n\nBody.", branch="feature/x")
+    msg = append_signoff(msg, identity=("Alice", "alice@example.com"))
+    assert msg == (
+        "feat: add x\n\nBody.\n\n"
+        "Branch: feature/x\nSigned-off-by: Alice <alice@example.com>"
+    )
+
+
+def test_append_branch_without_signoff_is_last_line():
+    assert append_branch("feat: add x", branch="main") == "feat: add x\n\nBranch: main"
+
+
+def test_append_branch_idempotent():
+    msg = append_branch("feat: add x", branch="main")
+    assert append_branch(msg, branch="main") == msg
+
+
+def test_append_branch_detached_head_leaves_message(monkeypatch):
+    monkeypatch.setattr("git_cai_cli.core.gitutils.get_current_branch", lambda: None)
+    assert append_branch("feat: add x") == "feat: add x"

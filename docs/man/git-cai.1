@@ -2,12 +2,12 @@
 .\"     Title: git-cai
 .\"    Author: Thorsten Foltz
 .\" Generator: Asciidoctor 2.0.26
-.\"      Date: 2026-11-26
+.\"      Date: 2026-12-01
 .\"    Manual: \ \&
 .\"    Source: \ \&
 .\"  Language: English
 .\"
-.TH "GIT\-CAI" "1" "2026-11-26" "\ \&" "\ \&"
+.TH "GIT\-CAI" "1" "2026-12-01" "\ \&" "\ \&"
 .ie \n(.g .ds Aq \(aq
 .el       .ds Aq '
 .ss \n[.ss] 0
@@ -42,6 +42,7 @@ git-cai \- AI\-powered commit message generator
         [\-g | \-\-generate\-config]
         [\-H KEY=VALUE | \-\-set\-home KEY=VALUE] [\-h | \-\-help]
         [\-I | \-\-init] [\-i | \-\-install\-completion]
+        [\-j | \-\-branch\-trailer | \-\-no\-branch\-trailer]
         [\-k | \-\-check]
         [\-L CODE | \-\-language CODE]
         [\-l [config|editor|language|model|path|provider|style] |
@@ -837,6 +838,35 @@ file for the completions to take effect.
 .nf
 .fam C
 git cai \-i
+.fam
+.fi
+.if n .RE
+.RE
+.sp
+\-j, \-\-branch\-trailer / \-\-no\-branch\-trailer
+.RS 4
+Append a \f(CRBranch: <name>\fP trailer with the current branch name to the
+generated commit message. Applies in COMMIT, AMEND, and SQUASH modes.
+The trailer goes at the bottom; when \f(CR\-\-signoff\fP is active as well, it
+sits directly above the \f(CRSigned\-off\-by:\fP line. On a detached HEAD there
+is no branch name, so nothing is added. Off by default.
+.sp
+Use \f(CR\-\-no\-branch\-trailer\fP to explicitly disable for the current run when
+the persisted config has \f(CRbranch_trailer: true\fP. To enable permanently:
+.sp
+.if n .RS 4
+.nf
+.fam C
+git cai \-S branch_trailer=true
+.fam
+.fi
+.if n .RE
+.sp
+.if n .RS 4
+.nf
+.fam C
+git cai \-j
+git cai \-j \-o
 .fam
 .fi
 .if n .RE
@@ -1885,6 +1915,18 @@ command line tool of the vendor instead of the API (\f(CRtrue\fP/\f(CRfalse\fP, 
 .  IP \(bu 2.3
 .\}
 \f(CRbranch_context\fP \(em include current branch name as LLM context (\f(CRtrue\fP/\f(CRfalse\fP)
+.RE
+.sp
+.RS 4
+.ie n \{\
+\h'-04'\(bu\h'+03'\c
+.\}
+.el \{\
+.  sp -1
+.  IP \(bu 2.3
+.\}
+\f(CRbranch_trailer\fP \(em append a \f(CRBranch: <name>\fP trailer above any sign\-off
+(\f(CRtrue\fP/\f(CRfalse\fP, default \f(CRfalse\fP)
 .RE
 .sp
 .RS 4
