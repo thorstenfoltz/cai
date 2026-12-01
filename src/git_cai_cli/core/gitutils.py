@@ -250,8 +250,23 @@ def append_signoff(message: str, identity: tuple[str, str] | None = None) -> str
     Pre-adding ``\\n`` here would defeat that signal.
     """
     name, email = identity if identity is not None else get_git_identity()
-    trailer = f"Signed-off-by: {name} <{email}>"
+    return _append_trailer(message, f"Signed-off-by: {name} <{email}>")
 
+
+def append_branch(message: str, branch: str | None = None) -> str:
+    """Append a ``Branch: <name>`` trailer for the current branch.
+
+    Runs before ``append_signoff`` so the sign-off stays the last line.
+    A detached HEAD has no branch name, so the message is returned as is.
+    """
+    branch = branch if branch is not None else get_current_branch()
+    if not branch:
+        return message
+    return _append_trailer(message, f"Branch: {branch}")
+
+
+def _append_trailer(message: str, trailer: str) -> str:
+    """Append ``trailer`` to ``message`` (idempotent); see ``append_signoff``."""
     if trailer in message:
         return message
 
@@ -262,7 +277,7 @@ def append_signoff(message: str, identity: tuple[str, str] | None = None) -> str
     # Only join an existing trailer block directly: a block is the final
     # paragraph and must consist solely of ``Key: value`` lines. A message
     # with a single paragraph never qualifies — a lone conventional subject
-    # ("feat: add x") looks like a trailer line, and gluing the sign-off to
+    # ("feat: add x") looks like a trailer line, and gluing the trailer to
     # it makes git stop recognizing the trailer at all.
     paragraphs = stripped.split("\n\n")
     if len(paragraphs) > 1 and all(

@@ -20,6 +20,7 @@ SYNOPSIS
         [-g | --generate-config]
         [-H KEY=VALUE | --set-home KEY=VALUE] [-h | --help]
         [-I | --init] [-i | --install-completion]
+        [-j | --branch-trailer | --no-branch-trailer]
         [-k | --check]
         [-L CODE | --language CODE]
         [-l [config|editor|language|model|path|provider|style] |
@@ -433,6 +434,25 @@ file for the completions to take effect.
 +
 ----
 git cai -i
+----
+
+-j, --branch-trailer / --no-branch-trailer::
+Append a `Branch: <name>` trailer with the current branch name to the
+generated commit message. Applies in COMMIT, AMEND, and SQUASH modes.
+The trailer goes at the bottom; when `--signoff` is active as well, it
+sits directly above the `Signed-off-by:` line. On a detached HEAD there
+is no branch name, so nothing is added. Off by default.
++
+Use `--no-branch-trailer` to explicitly disable for the current run when
+the persisted config has `branch_trailer: true`. To enable permanently:
++
+----
+git cai -S branch_trailer=true
+----
++
+----
+git cai -j
+git cai -j -o
 ----
 
 -K, --no-subscription::
@@ -1141,6 +1161,8 @@ Available configuration keys:
   `funny`, `excited`, `sarcastic`, `apologetic`, `academic`)
 - `emoji` -- enable or disable emojis in commit messages (`true`/`false`)
 - `branch_context` -- include current branch name as LLM context (`true`/`false`)
+- `branch_trailer` -- append a `Branch: <name>` trailer above any sign-off
+  (`true`/`false`, default `false`)
 - `conventional` -- use Conventional Commits format (`true`/`false`)
 - `secret_scan` -- scan the diff (and any full-file contents) for likely
   secrets before sending to the LLM (`true`/`false`, default `true`). On a

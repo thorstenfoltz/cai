@@ -59,6 +59,7 @@ Anthropic and OpenAI can also run on a Claude or ChatGPT subscription instead of
 - Amend mode refines the existing commit message instead of regenerating it from scratch, preserving trailers and intent
 - Conventional Commits format support
 - `Signed-off-by:` (DCO) trailer support via `--signoff`
+- Optional `Branch:` trailer with the current branch name via `--branch-trailer`
 - `--print` mode that emits the generated message to stdout for scripting
 - Change configuration from the command line
 - Optional commit squashing with automatic summary generation (all, last N, or up to a specific commit)
@@ -298,6 +299,7 @@ OpenAI style providers include the version (`https://gateway.example/v1`); `anth
 - `stats` – opt in to local-only usage analytics (per-run row in a SQLite DB at `~/.local/share/git-cai/stats.db`); default `false`.
 No diff content, commit messages, or file paths are stored — only metadata (provider, model, kind, repo name, token counts, latency, settings)
 - `signoff` – append a `Signed-off-by:` trailer (built from git `user.name` / `user.email`) to every commit message; default `false`
+- `branch_trailer` – append a `Branch: <name>` trailer with the current branch name, placed above any sign-off; default `false`
 - `secret_scan` – scan the outgoing diff for likely secrets and ask before sending; default `true`. Bypass once with `-B` / `--allow-secrets`,
 or disable entirely by setting it to `false`. Skipped for tokenless providers (Ollama), where nothing leaves the machine.
 Custom providers are always scanned, even with `requires_token: false`, since the diff may leave the machine
@@ -323,6 +325,7 @@ In addition to `git cai`, the following options are available:
 - `-h`, `--help` – show help and available commands
 - `-I`, `--init` – interactive setup wizard (writes home config and tokens.yml)
 - `-i`, `--install-completion` – install shell completion for bash, zsh, or fish. Rerun after upgrading to get custom provider completion
+- `-j`, `--branch-trailer` / `--no-branch-trailer` – append a `Branch: <name>` trailer with the current branch name (above any sign-off; skipped on a detached HEAD); applies to commit, amend, and squash modes
 - `-K`, `--no-subscription` – use the API for this invocation even when the config has `subscription: true` (error for `copilot`)
 - `-k`, `--check` – run configuration diagnostics offline (config source, provider, token, prompts, editor, style)
 - `-l`, `--list` – list available information. Valid types: `config`, `editor`, `language`, `model`, `path`, `provider`, `style`
@@ -476,6 +479,29 @@ the message already ends in a trailer block (e.g. an existing
 is appended to that block without an extra blank line. Re-running with
 `--signoff` on a message that already carries the same trailer is a
 no-op.
+
+### Branch trailer
+
+cai can also record the branch a commit was made on as a `Branch:`
+trailer. It goes at the bottom of the message, directly above the
+`Signed-off-by:` line when sign-off is active:
+
+```sh
+git cai -j                       # one-off
+git cai -j -o                    # with sign-off
+git cai -S branch_trailer=true   # enable persistently in the repo config
+```
+
+```text
+feat: add login timeout
+
+Body.
+
+Branch: feature/login-timeout
+Signed-off-by: Alice <alice@example.com>
+```
+
+On a detached HEAD there is no branch name, so nothing is added.
 
 ### Print-only output (no commit)
 

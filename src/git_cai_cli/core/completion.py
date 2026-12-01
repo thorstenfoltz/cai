@@ -41,6 +41,7 @@ _git-cai() {
     '(-h --help)'{-h,--help}'[Show help]'
     '(-I --init)'{-I,--init}'[Interactive setup wizard]'
     '(-i --install-completion)'{-i,--install-completion}'[Install shell completion]'
+    '(-j --branch-trailer)'{-j,--branch-trailer}'[Append a Branch trailer]'
     '(-l --list)'{-l,--list}'[List information]:type:(config editor language model path provider style)'
     '(-m --model)'{-m,--model}'[Override model (requires --provider)]:model:'
     '(-o --signoff)'{-o,--signoff}'[Append a Signed-off-by trailer]'
@@ -84,7 +85,7 @@ _git_cai_completion() {
     opts="-A --amend -a --all -b --branch -C --conventional -c --crazy \\
           -d --debug -e --temperature -F --full-files -f --files \\
           -g --generate-config -H --set-home -h --help -I --init \\
-          -i --install-completion -l --list -m --model -o --signoff \\
+          -i --install-completion -j --branch-trailer -l --list -m --model -o --signoff \\
           -P --provider -p --generate-prompts --print -q --sql \\
           -r --PR --base -S --set -s --squash -T --timeout -t --time \\
           -U --subscription -K --no-subscription \\
@@ -139,6 +140,7 @@ complete -c git-cai -s H -l set-home -d 'Set config value in home config' -r
 complete -c git-cai -s h -l help -d 'Show help'
 complete -c git-cai -s I -l init -d 'Interactive setup wizard'
 complete -c git-cai -s i -l install-completion -d 'Install shell completion'
+complete -c git-cai -s j -l branch-trailer -d 'Append a Branch trailer'
 complete -c git-cai -s l -l list -d 'List information' -x -a 'config editor language model path provider style'
 complete -c git-cai -s m -l model -d 'Override model' -r
 complete -c git-cai -s o -l signoff -d 'Append a Signed-off-by trailer'

@@ -4,7 +4,8 @@ style: professional
 emoji: true
 conventional: false
 branch_context: false
-load_tokens_from: /home/thorsten/.config/cai/tokens.yml
+branch_trailer: true
+load_tokens_from: ~/.config/cai/tokens.yml
 prompt_file: ""
 squash_prompt_file: ""
 full_files_prompt_file: ""
@@ -14,7 +15,7 @@ timeout: 30
 full_files: false
 pr_to_file: false
 pr_file_name: PR_DESCRIPTION.md
-pr_prompt_file: "/home/thorsten/.config/cai/pr_prompt.md"
+pr_prompt_file: "~/.config/cai/pr_prompt.md"
 stats: true
 signoff: true
 subscription: true

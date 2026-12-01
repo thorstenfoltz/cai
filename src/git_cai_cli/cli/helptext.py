@@ -32,6 +32,7 @@ Flags:
   -h, --help               Show this help message or opens manual
   -I, --init               Interactive setup wizard (writes home config and tokens.yml)
   -i, --install-completion Install shell completion for git-cai
+  -j, --branch-trailer     Append a `Branch:` trailer with the current branch name
   -K, --no-subscription    Use the API instead of the subscription (API key)
   -k, --check              Run configuration diagnostics (offline; add --ping for a live probe)
   -L, --language CODE      Override the commit message language (e.g. de, fr, none)

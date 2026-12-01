@@ -201,6 +201,12 @@ def callback(  # pylint: disable=too-many-arguments,too-many-positional-argument
         "-o",
         help="Append a `Signed-off-by:` trailer using git user.name/user.email. Use --no-signoff to disable when the persisted config has it enabled.",
     ),
+    branch_trailer: bool | None = typer.Option(
+        None,
+        "--branch-trailer/--no-branch-trailer",
+        "-j",
+        help="Append a `Branch:` trailer with the current branch name (before any sign-off). Use --no-branch-trailer to disable when the persisted config has it enabled.",
+    ),
     print_only: bool = typer.Option(
         False,
         "--print",
@@ -400,6 +406,7 @@ def callback(  # pylint: disable=too-many-arguments,too-many-positional-argument
         stats_json=stats_json,
         stats_reset=stats_reset,
         signoff=signoff,
+        branch_trailer=branch_trailer,
         print_only=print_only,
         temperature_override=temperature,
         style_override=style,

@@ -48,6 +48,7 @@ ALLOWED_GLOBAL_KEYS = frozenset(
         "stats",
         "stats_db_path",
         "signoff",
+        "branch_trailer",
         "secret_scan",
         "secret_scan_exclude",
     }
