@@ -10,7 +10,6 @@ from pathlib import Path
 
 import requests
 import typer
-import yaml
 from git_cai_cli.core.config import (
     CONFIG_DIR,
     DEFAULT_CONFIG,
@@ -18,8 +17,8 @@ from git_cai_cli.core.config import (
     KNOWN_PROVIDERS,
     TOKENS_FILE,
     _find_repo_config,
-    _serialize_config,
     custom_providers,
+    dump_config,
     load_config,
     ordered_default_config,
     provider_access,
@@ -164,12 +163,7 @@ class CliManager:
         if path.exists():
             raise RuntimeError(f"{filename} already exists in this directory.")
 
-        with path.open("w", encoding="utf-8") as f:
-            yaml.safe_dump(
-                _serialize_config(ordered_default_config()),
-                f,
-                sort_keys=False,
-            )
+        path.write_text(dump_config(ordered_default_config()), encoding="utf-8")
 
         log.info("Default configuration written to %s", path)
 
