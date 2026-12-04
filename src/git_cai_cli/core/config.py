@@ -14,6 +14,7 @@ with any home or default configuration.
 import logging
 import os
 import stat
+import textwrap
 from pathlib import Path
 from typing import Any, Optional, cast
 
@@ -399,8 +400,7 @@ def load_config(
 
         ordered = ordered_default_config(default_config)
 
-        with fallback_config_file.open("w", encoding="utf-8") as f:
-            yaml.safe_dump(_serialize_config(ordered), f, sort_keys=False)
+        fallback_config_file.write_text(dump_config(ordered), encoding="utf-8")
 
         log.info("Default home configuration written")
 
@@ -516,6 +516,149 @@ def _serialize_config(cfg: dict[str, Any]) -> dict[str, Any]:
         else:
             out[k] = v
     return out
+
+
+_CONFIG_HEADER = """\
+# git-cai configuration. Full reference: man git-cai
+# A cai_config.yml in a repository root replaces the home config for that
+# repository; the two are not merged. Change a value with
+# git cai -S key=value (repository) or git cai -H key=value (home).
+"""
+
+_PROVIDER_HEADER = """\
+# Provider blocks. Each needs a model; optional keys:
+#   temperature        sampling temperature
+#   timeout            HTTP timeout in seconds, overrides the global timeout
+#   max_output_tokens  cap on the reply length (Anthropic and OpenAI compatible)
+#   base_url           proxy or gateway URL (ollama uses OLLAMA_HOST instead)
+# A block with any other name and a base_url is a custom OpenAI compatible
+# provider; add requires_token: false if it needs no API key.
+"""
+
+# Written above each key in generated config files, wrapped by dump_config.
+# test_config asserts every DEFAULT_CONFIG key has an entry, so a new
+# setting can't ship without one.
+CONFIG_COMMENTS: dict[str, str] = {
+    "default": (
+        "Provider used when -P is not given: anthropic, openai, gemini, groq, "
+        "xai, mistral, deepseek, ollama, copilot, or a custom provider block below."
+    ),
+    "subscription": (
+        "Use the Claude, OpenAI or Copilot subscription through the vendor's "
+        "command line tool instead of the API (no API key needed). Ignored by "
+        "other providers."
+    ),
+    "language": (
+        "Language of generated messages, e.g. en, de, fr. List: git cai -l language"
+    ),
+    "style": (
+        "Tone of generated messages, e.g. professional, neutral, funny. "
+        "List: git cai -l style"
+    ),
+    "emoji": "Start generated messages with an emoji.",
+    "conventional": "Use the Conventional Commits format: type(scope): description",
+    "branch_context": "Send the current branch name to the LLM as extra context.",
+    "load_tokens_from": "File holding the API keys, one entry per provider.",
+    "prompt_file": (
+        "Custom prompt for commit messages. Empty uses "
+        "~/.config/cai/commit_prompt.md if present, otherwise the built in "
+        "prompt. The same rule applies to every *_prompt_file setting."
+    ),
+    "squash_prompt_file": (
+        "Custom prompt for --squash, which squashes the branch commits into one."
+    ),
+    "full_files_prompt_file": (
+        "Custom prompt used when full file contents are sent (-F or full_files)."
+    ),
+    "token_logging": "Log the token usage after each LLM call.",  # nosec B105 - help text, not a secret
+    "measure_time": "Log how long generating a message took.",
+    "timeout": (
+        "HTTP timeout in seconds for LLM calls. A provider block can set its own."
+    ),
+    "full_files": "Send the full contents of changed files along with the diff.",
+    "max_diff_bytes": (
+        "Maximum diff size in bytes sent to the LLM; larger diffs are "
+        "shortened, largest files first. 0 means no limit."
+    ),
+    "pr_to_file": (
+        "Write the --PR description to a file in the repository root instead "
+        "of printing it."
+    ),
+    "pr_file_name": "File used when pr_to_file is true.",
+    "pr_prompt_file": (
+        "Custom prompt for --PR, which writes a pull request description from "
+        "the commits on the branch."
+    ),
+    "explain_prompt_file": (
+        "Custom prompt for --explain, which describes a change in plain prose "
+        "without committing."
+    ),
+    "split_prompt_file": (
+        "Custom prompt for --split, which suggests how to break a staged change "
+        "into several smaller commits."
+    ),
+    "changelog_prompt_file": (
+        "Custom prompt for --changelog, which writes a Keep a Changelog section "
+        "from the commits since the last tag."
+    ),
+    "changelog_to_file": (
+        "Write the --changelog section to the top of the changelog file "
+        "instead of printing it; existing content stays below."
+    ),
+    "changelog_file_name": (
+        "Changelog file in the repository root, used when changelog_to_file is true."
+    ),
+    "release_prompt_file": (
+        "Custom prompt for --release, which writes release notes grouped by "
+        "change type from the commits since the last tag."
+    ),
+    "stats": (
+        "Record local usage analytics (metadata only, never diffs or "
+        "messages). Show them with git cai -z."
+    ),
+    "stats_db_path": (
+        "Location of the stats database. Empty uses ~/.local/share/git-cai/stats.db"
+    ),
+    "signoff": (
+        "Append a Signed-off-by: trailer built from git user.name and user.email."
+    ),
+    "branch_trailer": "Append a Branch: <name> trailer with the current branch name.",
+    "secret_scan": "Scan the diff for likely secrets and ask before sending it.",  # nosec B105 - help text, not a secret
+    "secret_scan_exclude": (  # nosec B105 - help text, not a secret
+        "Paths (gitignore patterns) that are still sent to the LLM but skipped "
+        "by the secret scan."
+    ),
+    "anthropic": "Anthropic (Claude). Also works with subscription: true.",
+    "openai": "OpenAI. Also works with subscription: true.",
+    "copilot": "GitHub Copilot. Subscription only, there is no API.",
+    "deepseek": "DeepSeek.",
+    "gemini": "Google Gemini.",
+    "groq": "Groq.",
+    "xai": "xAI (Grok).",
+    "mistral": "Mistral.",
+    "ollama": (
+        "Ollama. Runs locally and needs no API key. startup_timeout is how "
+        "many seconds to wait for ollama serve when cai starts it."
+    ),
+}
+
+
+def dump_config(cfg: dict[str, Any]) -> str:
+    """Render ``cfg`` as YAML with an explanation above every known key.
+
+    Every writer of cai_config.yml goes through here, so a rewrite by
+    -S/-H keeps the comments. Comments a user added by hand are not kept.
+    """
+    parts = [_CONFIG_HEADER]
+    provider_header_written = False
+    for key, value in _serialize_config(cfg).items():
+        if isinstance(value, dict) and not provider_header_written:
+            parts.append(_PROVIDER_HEADER)
+            provider_header_written = True
+        lines = textwrap.wrap(CONFIG_COMMENTS.get(key, ""), width=76)
+        comment = "".join(f"# {line}\n" for line in lines)
+        parts.append(comment + yaml.safe_dump({key: value}, sort_keys=False))
+    return "\n".join(parts)
 
 
 def ordered_default_config(
@@ -695,8 +838,7 @@ def set_config_value(key: str, raw_value: str, *, force_home: bool = False) -> P
         log.info("Set %s = %r in %s", parts[0], parsed_value, target)
 
     # Write back
-    with target.open("w", encoding="utf-8") as f:
-        yaml.safe_dump(_serialize_config(config), f, sort_keys=False)
+    target.write_text(dump_config(config), encoding="utf-8")
 
     return target
 
@@ -731,8 +873,7 @@ def add_to_secret_scan_exclude(path: str, *, force_home: bool = False) -> Path:
         existing.append(path)
     config["secret_scan_exclude"] = existing
 
-    with target.open("w", encoding="utf-8") as f:
-        yaml.safe_dump(_serialize_config(config), f, sort_keys=False)
+    target.write_text(dump_config(config), encoding="utf-8")
 
     log.info("Added %s to secret_scan_exclude in %s", path, target)
     return target

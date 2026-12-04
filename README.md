@@ -64,6 +64,7 @@ Anthropic and OpenAI can also run on a Claude or ChatGPT subscription instead of
 - Change configuration from the command line
 - Optional commit squashing with automatic summary generation (all, last N, or up to a specific commit)
 - Pull Request description generator (`--PR`) that summarizes the commits between the current branch and its base
+- Read only helpers that never commit: explain a change in prose (`--explain`), suggest how to split a staged change (`--split`), generate a Keep a Changelog section (`--changelog`) and release notes (`--release`) from the commits since the last tag
 - List providers, models, active config, and file paths
 - Token usage logging for API calls
 - Branch name as LLM context
@@ -234,12 +235,13 @@ This creates:
 
 - `commit_prompt.md`
 - `squash_prompt.md`
+- `pr_prompt.md`
 - `full_files_prompt.md`
   so the LLM knows the full working-tree contents of each changed file are
   attached and can reason about *why* each edit was made, not just what
   the diff shows.
 
-Then set `prompt_file`, `squash_prompt_file`, and/or `full_files_prompt_file` in your `cai_config.yml` (also repo) to point to those files.
+Then set `prompt_file`, `squash_prompt_file`, `pr_prompt_file`, and/or `full_files_prompt_file` in your `cai_config.yml` (also repo) to point to those files.
 
 ### Repository-specific configuration
 
@@ -270,6 +272,8 @@ git cai -g
 
 ### Available configuration options
 
+Every config file cai generates (first run, `git cai -g`, `git cai --init`) lists all of these settings with a short comment above each one. `-S` and `-H` keep those comments when they rewrite the file; comments you add yourself are not kept.
+
 - `default` – default LLM provider
 - `subscription` – use the Claude, OpenAI or Copilot subscription through the command line tool of the vendor instead of the API; default `false`. Ignored by providers without a subscription
 - `model` – model to use for the selected provider  
@@ -283,6 +287,8 @@ git cai -g
 OpenAI style providers include the version (`https://gateway.example/v1`); `anthropic` and `gemini` take the host without it (`https://gateway.example`)
 - `requires_token` – per provider block: set to `false` for custom providers that need no API key; default `true`
 - `max_output_tokens` – per provider block: cap on the reply length for Anthropic and OpenAI compatible providers; only sent when set
+- `timeout` (per provider) – per provider block: HTTP timeout in seconds for that provider, overriding the global `timeout` (`ollama` defaults to `300`, `gemini` and `copilot` to `60`)
+- `startup_timeout` – `ollama` block only: seconds to wait for `ollama serve` to come up when cai starts it itself (default `8`)
 - `prompt_file` - path to the file where the prompt for the commit is stored
 - `squash_prompt_file` - path to the file where the prompt for the squash is stored
 - `full_files_prompt_file` - path to the prompt used when `-F` / `--full-files` attaches full file contents
@@ -296,13 +302,21 @@ OpenAI style providers include the version (`https://gateway.example/v1`); `anth
 - `pr_to_file` – when `--PR` is used, write the generated description to a Markdown file in the repo root instead of stdout (default `false`)
 - `pr_file_name` – filename used when `pr_to_file` is `true` (default `PR_DESCRIPTION.md`)
 - `pr_prompt_file` – optional path to a custom Markdown prompt for `--PR` (falls back to `~/.config/cai/pr_prompt.md`, then a built-in default)
+- `explain_prompt_file` – custom prompt for `--explain`, which describes a change (the staged diff or a given commit) in plain prose without committing. Empty uses `~/.config/cai/explain_prompt.md` if present, otherwise the built in prompt
+- `split_prompt_file` – custom prompt for `--split`, which suggests how to break a large staged change into several smaller commits. Empty uses `~/.config/cai/split_prompt.md` if present, otherwise the built in prompt
+- `changelog_prompt_file` – custom prompt for `--changelog`, which writes a Keep a Changelog section (Added, Changed, Fixed, …) from the commits since the last tag. Empty uses `~/.config/cai/changelog_prompt.md` if present, otherwise the built in prompt
+- `changelog_to_file` – write the `--changelog` output into the changelog file in the repo root instead of printing it; the new section goes on top, existing content stays below (default `false`)
+- `changelog_file_name` – name of that changelog file, used when `changelog_to_file` is `true` (default `CHANGELOG.md`)
+- `release_prompt_file` – custom prompt for `--release`, which writes release notes grouped by change type (Features, Bug fixes, …) from the commits since the last tag. Empty uses `~/.config/cai/release_prompt.md` if present, otherwise the built in prompt
 - `stats` – opt in to local-only usage analytics (per-run row in a SQLite DB at `~/.local/share/git-cai/stats.db`); default `false`.
 No diff content, commit messages, or file paths are stored — only metadata (provider, model, kind, repo name, token counts, latency, settings)
+- `stats_db_path` – custom location of the stats database; empty (default) means `$XDG_DATA_HOME/git-cai/stats.db`, usually `~/.local/share/git-cai/stats.db`
 - `signoff` – append a `Signed-off-by:` trailer (built from git `user.name` / `user.email`) to every commit message; default `false`
 - `branch_trailer` – append a `Branch: <name>` trailer with the current branch name, placed above any sign-off; default `false`
 - `secret_scan` – scan the outgoing diff for likely secrets and ask before sending; default `true`. Bypass once with `-B` / `--allow-secrets`,
 or disable entirely by setting it to `false`. Skipped for tokenless providers (Ollama), where nothing leaves the machine.
 Custom providers are always scanned, even with `requires_token: false`, since the diff may leave the machine
+- `secret_scan_exclude` – list of repo relative paths (gitignore patterns, like `.caiignore`) that are still sent to the LLM but skipped by the secret scan; useful for test fixtures that trigger false alarms. Default empty
 
 ---
 
@@ -313,12 +327,13 @@ In addition to `git cai`, the following options are available:
 - `-A`, `--amend` – refine the last commit message against its diff and amend it (preserves trailers and original intent)
 - `-a`, `--all` – stage all tracked modified and deleted files
 - `-B`, `--allow-secrets` – bypass the local secret scan and send the diff even if a likely secret is detected
-- `-b`, `--branch` – include current branch name as context for the LLM
-- `-C`, `--conventional` – use Conventional Commits format (`type(scope): description`)
+- `-b`, `--branch` / `--no-branch` – include current branch name as context for the LLM
+- `-C`, `--conventional` / `--no-conventional` – use Conventional Commits format (`type(scope): description`)
 - `-c`, `--crazy` – Trust the LLM and commit without checking
+- `-D`, `--explain` `[HASH]` – explain the staged diff (or the diff of commit HASH) in plain prose on stdout; nothing is committed
 - `-d`, `--debug` – enable debug logging
 - `-E`, `--temperature` `TEMPERATURE` – override the active provider's sampling temperature for this invocation (provider scoped, like `-m`)
-- `-F`, `--full-files` – attach the full contents of affected files alongside the diff (uses `full_files_prompt.md`)
+- `-F`, `--full-files` / `--no-full-files` – attach the full contents of affected files alongside the diff (uses `full_files_prompt.md`)
 - `-f`, `--files` `PATH` – limit the diff (and full-file content, if enabled) to PATH; repeat for multiple files
 - `-g`, `--generate-config` – generate the default `cai_config.yml` in the current directory
 - `-H`, `--set-home` – set a config value in home config (`key=value`), always targets `~/.config/cai/`
@@ -330,16 +345,18 @@ In addition to `git cai`, the following options are available:
 - `-k`, `--check` – run configuration diagnostics offline (config source, provider, token, prompts, editor, style)
 - `-l`, `--list` – list available information. Valid types: `config`, `editor`, `language`, `model`, `path`, `provider`, `style`
 - `-m`, `--model` – override the model for this invocation (requires `-P`)
+- `-N`, `--changelog` – generate a Keep a Changelog section from the commits since the most recent tag (whole history if there is none); prints to stdout by default, set `changelog_to_file=true` to prepend it to the changelog file (`changelog_file_name`)
 - `-n`, `--ping` – with `--check`, also send a tiny request to the active provider to confirm reachability
 - `-o`, `--signoff` / `--no-signoff` – append a `Signed-off-by:` trailer (uses git `user.name` / `user.email`); applies to commit, amend, and squash modes
 - `-P`, `--provider` – override the LLM provider for this invocation (built in or custom; tab completion lists both)
-- `-p`, `--generate-prompts` – generate default `commit_prompt.md` and `squash_prompt.md` in the current directory (for customization)
+- `-p`, `--generate-prompts` – generate default `commit_prompt.md`, `squash_prompt.md`, `full_files_prompt.md` and `pr_prompt.md` in the current directory (for customization)
 - `--print` – print the generated commit message to stdout and exit without committing (commit/amend modes only; mutually exclusive with `-c`)
 - `-q`, `--sql true|false` – override stats writing for this run (wins over the persisted `stats` config)
 - `-z`, `--stats` – show local-only usage analytics (commits/squashes/PRs per provider, tokens, average latency)
   - `--since YYYY-MM-DD` – filter `--stats` to events on or after this date
   - `--json` – render `--stats` output as JSON
   - `--reset-stats` – delete all rows from the local stats DB
+- `-R`, `--release` – print release notes for the commits since the most recent tag, grouped by change type; output is only the notes, so it pipes into a file or `git tag -a -F -`
 - `-r`, `--PR` – generate a Pull Request description from the commits between the current branch and its base (prints to stdout by default; set `pr_to_file=true` to write a Markdown file)
 - `--base` `BRANCH` – explicit base branch for `--PR` (overrides auto-detection: `origin/HEAD` → `main` → `master`)
 - `-S`, `--set` – set a config value (`key=value`) in repo config (requires existing repo config)
@@ -352,6 +369,7 @@ In addition to `git cai`, the following options are available:
 - `-U`, `--subscription` – use the Claude, OpenAI or Copilot subscription for this invocation instead of the API (no token needed)
 - `-u`, `--update` – check for updates
 - `-v`, `--version` – show the installed version
+- `-w`, `--split` – suggest how to break the staged change into several smaller commits (whole files per group, each with a suggested message); advisory only, nothing is executed
 - `-x`, `--context` – provide extra context for the LLM (e.g. ticket number, reason for change)
 
 ## Examples

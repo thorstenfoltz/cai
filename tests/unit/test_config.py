@@ -4,11 +4,13 @@ from unittest.mock import patch
 
 import yaml
 from git_cai_cli.core.config import (
+    CONFIG_COMMENTS,
     DEFAULT_CONFIG,
     KNOWN_PROVIDERS,
     TOKEN_TEMPLATE,
     _serialize_config,
     apply_cli_overrides,
+    dump_config,
     load_config,
     load_token,
     ordered_default_config,
@@ -294,6 +296,38 @@ def test_generated_config_contains_every_global_key():
     generated = ordered_default_config()
     missing = ALLOWED_GLOBAL_KEYS - generated.keys()
     assert not missing, f"missing from generated config: {sorted(missing)}"
+
+
+def test_every_default_key_has_a_config_comment():
+    """A new setting must get an explanation for the generated file too."""
+    assert set(CONFIG_COMMENTS) == set(DEFAULT_CONFIG)
+
+
+def test_dump_config_comments_every_key_and_round_trips():
+    """Each top level key is preceded by a comment and the values survive."""
+    cfg = ordered_default_config()
+    text = dump_config(cfg)
+
+    assert yaml.safe_load(text) == _serialize_config(cfg)
+    lines = text.splitlines()
+    for key in cfg:
+        i = next(n for n, ln in enumerate(lines) if ln.startswith(f"{key}:"))
+        assert lines[i - 1].startswith("# "), f"no comment above {key}"
+
+
+def test_set_config_value_keeps_comments(tmp_path, monkeypatch):
+    """Rewriting via -S/-H must not strip the explanations."""
+    from git_cai_cli.core import config as config_module
+
+    target = tmp_path / "cai.yml"
+    monkeypatch.setattr(config_module, "FALLBACK_CONFIG_FILE", target)
+    target.write_text(dump_config(ordered_default_config()))
+
+    set_config_value("language", "de", force_home=True)
+
+    text = target.read_text()
+    assert "# Custom prompt for --explain" in text
+    assert yaml.safe_load(text)["language"] == "de"
 
 
 def test_generated_config_lists_provider_blocks_last():

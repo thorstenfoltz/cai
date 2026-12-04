@@ -1150,6 +1150,10 @@ If present, it replaces the home config for that repository.
 Tokens can be loaded from everywhere defined within "load_tokens_from"
 in cai_config.yml
 
+Every config file git-cai generates (first run, `-g`, `--init`) lists all
+settings with a short comment above each one. `-S` and `-H` keep those
+comments when they rewrite the file; comments you add yourself are not kept.
+
 Available configuration keys:
 
 - `default` -- default LLM provider name (default `anthropic`)
@@ -1212,19 +1216,23 @@ Available configuration keys:
   (default `CHANGELOG.md`). The file is written in the repository root; any
   existing content is kept below the newly generated section.
 - `changelog_prompt_file` -- path to a custom Markdown prompt file used by
-  `--changelog` (fallback chain: configured path ->
+  `--changelog`, which builds a Keep a Changelog section from the commits
+  since the last tag (fallback chain: configured path ->
   `~/.config/cai/changelog_prompt.md` -> built-in fallback).
 - `changelog_to_file` -- when running `--changelog`, prepend the generated
   section to the changelog file instead of printing it to stdout
   (`true`/`false`, default `false`)
 - `explain_prompt_file` -- path to a custom Markdown prompt file used by
-  `--explain` (same fallback chain, with
+  `--explain`, which describes a change in plain prose without committing
+  (same fallback chain, with
   `~/.config/cai/explain_prompt.md` as the middle step).
 - `split_prompt_file` -- path to a custom Markdown prompt file used by
-  `--split` (same fallback chain, with `~/.config/cai/split_prompt.md` as
+  `--split`, which suggests how to break a staged change into smaller
+  commits (same fallback chain, with `~/.config/cai/split_prompt.md` as
   the middle step).
 - `release_prompt_file` -- path to a custom Markdown prompt file used by
-  `--release` (same fallback chain, with `~/.config/cai/release_prompt.md` as
+  `--release`, which writes release notes grouped by change type from the
+  commits since the last tag (same fallback chain, with `~/.config/cai/release_prompt.md` as
   the middle step).
 - `<provider>.model` -- model name for a specific provider
 - `<provider>.temperature` -- temperature for a specific provider
@@ -1242,6 +1250,9 @@ Available configuration keys:
   overriding the global `timeout` (`ollama` defaults to `300`, `gemini` and
   `copilot` to `60`).
   The `--timeout` flag overrides both.
+- `ollama.startup_timeout` -- seconds to wait for `ollama serve` to come up
+  when git-cai starts the server itself (default `8`). Raise it on slow
+  machines where the server needs longer to accept requests.
 - `stats` -- opt in to local-only usage analytics (`true`/`false`,
   default `false`). When enabled, every generation appends one row to
   `~/.local/share/git-cai/stats.db` capturing kind (`commit`, `amend`,
@@ -1250,6 +1261,9 @@ Available configuration keys:
   settings (language, style, emoji, temperature, prompt file). No diff
   content, commit messages, or file paths are stored. View the rollup
   with `git cai -z` (`--stats`).
+- `stats_db_path` -- custom location of the stats database. Empty (the
+  default) means `$XDG_DATA_HOME/git-cai/stats.db`, usually
+  `~/.local/share/git-cai/stats.db`.
 
 FILES
 -----

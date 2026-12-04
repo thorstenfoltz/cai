@@ -21,7 +21,7 @@ from git_cai_cli.core.config import (
     FALLBACK_CONFIG_FILE,
     KNOWN_PROVIDERS,
     TOKENS_FILE,
-    _serialize_config,
+    dump_config,
     ordered_default_config,
     provider_access,
     provider_requires_token,
@@ -152,7 +152,7 @@ def _write_config_file(
     # Same full surface as `git cai -g`: every setting is written out with
     # its default, so users can see and edit what exists. The wizard's
     # answers override the keys it asked about.
-    config: dict[str, Any] = _serialize_config(ordered_default_config())
+    config: dict[str, Any] = ordered_default_config()
     config.update(
         {
             "default": provider,
@@ -165,8 +165,7 @@ def _write_config_file(
     )
 
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    with config_path.open("w", encoding="utf-8") as f:
-        yaml.safe_dump(config, f, sort_keys=False)
+    config_path.write_text(dump_config(config), encoding="utf-8")
 
 
 def run_init_wizard(
