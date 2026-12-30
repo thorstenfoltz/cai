@@ -2,15 +2,18 @@
 Unit tests for git_cai_cli.core.llm module.
 """
 
+import http.server
 import json
 import logging
 import re
+import threading
 from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
 from git_cai_cli.core.llm import (
     CommitMessageGenerator,
+    _get_http_session,
     _http_post,
     _model_rejects_temperature,
     _resolve_temperature,
@@ -1810,3 +1813,115 @@ def test_explain_prompt_appends_language_and_style():
     _, prompt = gen.build_explain_request("DIFF")
     assert "English" in prompt
     assert "tone style: professional" in prompt
+
+
+# ---------------------------------------------------------------------------
+# Reply parsing: thinking first, blocked and empty replies
+# ---------------------------------------------------------------------------
+
+
+def _reply(provider, payload):
+    config = {provider: {"model": "m"}}
+    gen = CommitMessageGenerator(token="t", config=config, default_model=provider)
+    mock_post = MagicMock()
+    mock_post.return_value.json.return_value = payload
+    with patch(f"{CommitMessageGenerator.__module__}._http_post", mock_post):
+        return gen.send("diff", "system")
+
+
+@pytest.mark.parametrize(
+    "provider,payload",
+    [
+        (
+            # Haiku 5.5, the default model, thinks unless told otherwise.
+            "anthropic",
+            {
+                "content": [
+                    {"type": "thinking", "thinking": "", "signature": "x"},
+                    {"type": "text", "text": "feat: "},
+                    {"type": "text", "text": "x\n"},
+                ]
+            },
+        ),
+        (
+            "gemini",
+            {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {"text": "hmm", "thought": True},
+                                {"text": "feat: "},
+                                {"text": "x"},
+                            ]
+                        }
+                    }
+                ]
+            },
+        ),
+    ],
+)
+def test_reply_text_is_found_behind_thinking(provider, payload):
+    assert _reply(provider, payload) == "feat: x"
+
+
+@pytest.mark.parametrize(
+    "provider,payload,reason",
+    [
+        ("anthropic", {"content": [], "stop_reason": "refusal"}, "refusal"),
+        (
+            "anthropic",
+            {
+                "content": [{"type": "thinking", "thinking": ""}],
+                "stop_reason": "max_tokens",
+            },
+            "max_tokens",
+        ),
+        ("gemini", {"promptFeedback": {"blockReason": "SAFETY"}}, "SAFETY"),
+        (
+            "gemini",
+            {
+                "candidates": [
+                    {"content": {"role": "model"}, "finishReason": "MAX_TOKENS"}
+                ]
+            },
+            "MAX_TOKENS",
+        ),
+        ("openai", {"choices": []}, "empty response"),
+        (
+            "openai",
+            {"choices": [{"message": {"content": None}, "finish_reason": "length"}]},
+            "length",
+        ),
+    ],
+)
+def test_reply_without_text_is_a_readable_error(provider, payload, reason):
+    with pytest.raises(ValueError, match=reason):
+        _reply(provider, payload)
+
+
+def test_http_post_does_not_repeat_a_request_that_timed_out():
+    """The provider may still be working on it, so a repeat can be billed twice
+    and multiplies the wait. Needs a real socket: requests-mock skips retries."""
+    _get_http_session.cache_clear()  # other tests replace methods of the session
+    hits = []
+    release = threading.Event()
+
+    class Slow(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):  # pylint: disable=invalid-name
+            hits.append(self.path)
+            release.wait(5)
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Slow)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with pytest.raises(requests.ReadTimeout):
+            _http_post(
+                f"http://127.0.0.1:{server.server_port}/v1", json={}, timeout=0.2
+            )
+    finally:
+        release.set()
+        server.shutdown()
+        server.server_close()
+
+    assert len(hits) == 1

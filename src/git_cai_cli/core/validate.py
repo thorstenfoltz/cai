@@ -8,7 +8,6 @@ from urllib.parse import urlparse
 
 import requests
 from git_cai_cli.core.secrets import SecretLeakError
-from git_cai_cli.core.subscription import SubscriptionError
 
 log = logging.getLogger(__name__)
 
@@ -224,8 +223,8 @@ def _validate_llm_call(
     **kwargs,
 ) -> Any:
     """
-    Executes an LLM call and converts authentication-related failures
-    into clean, user-facing errors.
+    Executes an LLM call and converts request failures into ``ValueError``
+    with a user-facing message, the only exception callers handle.
     """
     if requires_token and (not token or not token.strip()):
         log.error("LLM API token is missing.")
@@ -241,10 +240,6 @@ def _validate_llm_call(
     except SecretLeakError:
         # A local secret-scan block is a user-facing decision, not an LLM
         # failure — let the caller handle the confirm/abort flow.
-        raise
-
-    except SubscriptionError:
-        # Already worded for the user, a traceback would only bury it.
         raise
 
     except requests.HTTPError as exc:
@@ -279,6 +274,30 @@ def _validate_llm_call(
             f"LLM call failed (HTTP {status})."
             + (f" Upstream message: {api_msg}" if api_msg else "")
         ) from None
+
+    except requests.ConnectionError as exc:
+        log.debug("Connection failed.", exc_info=True)
+        raise ValueError(
+            "Could not reach the provider. Please check your internet connection "
+            "and the 'base_url' in cai_config.yml, if you set one."
+        ) from exc
+
+    except requests.Timeout as exc:
+        log.debug("Request timed out.", exc_info=True)
+        raise ValueError(
+            "The provider did not answer in time. Allow more time with --timeout "
+            "or 'timeout' in cai_config.yml."
+        ) from exc
+
+    except requests.RequestException as exc:
+        log.debug("Request failed.", exc_info=True)
+        raise ValueError(f"LLM call failed: {exc}") from exc
+
+    except ValueError:
+        # Already worded for the user (empty reply, subscription errors), a
+        # traceback would only bury it.
+        log.debug("LLM call failed.", exc_info=True)
+        raise
 
     except Exception:
         # Unexpected non-HTTP error — log and re-raise so debug mode users

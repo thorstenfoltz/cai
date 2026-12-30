@@ -11,8 +11,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
-from typing import Callable, Sequence
+from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING, Callable, Sequence
+
+if TYPE_CHECKING:
+    from pathspec import GitIgnoreSpec
 
 log = logging.getLogger(__name__)
 
@@ -37,6 +40,12 @@ EDITOR_BLOCK_FLAGS = {
     "kate": "--block",
 }
 
+# The output is parsed and sent to the LLM, so it must not depend on the user's
+# diff settings (external tools, colors, prefixes), and file names must not be
+# quoted: by default git writes "\303\234.txt" for "Ü.txt".
+_GIT = ["git", "-c", "core.quotePath=false", "-c", "diff.relative=false"]
+_PATCH_FLAGS = ["--no-ext-diff", "--no-color", "--src-prefix=a/", "--dst-prefix=b/"]
+
 
 def commit_direct(commit_message: str, *, amend: bool = False) -> int:
     """
@@ -58,18 +67,20 @@ def get_last_commit_diff(
     repo_root: Path,
     run_cmd: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> str:
-    """Get the diff of the most recent commit."""
-    result = run_cmd(
-        ["git", "diff", "HEAD~1..HEAD"],
-        capture_output=True,
-        text=True,
-        check=False,
-        cwd=repo_root,
-    )
-    if result.returncode != 0:
-        log.error("Failed to get last commit diff: %s", result.stderr.strip())
+    """Get the diff of the most recent commit, honoring `.caiignore`."""
+    diff = ["diff", "HEAD~1..HEAD"]
+    try:
+        excludes = _ignored_pathspecs(repo_root, diff, run_cmd)
+        return run_cmd(
+            [*_GIT, *diff, *_PATCH_FLAGS, "--", ":/", *excludes],
+            capture_output=True,
+            text=True,
+            check=True,
+            cwd=repo_root,
+        ).stdout
+    except subprocess.CalledProcessError as exc:
+        log.error("Failed to get last commit diff: %s", (exc.stderr or "").strip())
         return ""
-    return result.stdout
 
 
 def get_last_commit_message(
@@ -108,7 +119,7 @@ def commit_log_range(rev_range: str) -> str:
 def changed_files_range(rev_range: str) -> str:
     """Return the newline-joined list of files changed over a git rev range."""
     return subprocess.check_output(
-        ["git", "diff", "--name-only", rev_range], text=True
+        [*_GIT, "diff", "--name-only", rev_range], text=True
     ).strip()
 
 
@@ -126,18 +137,26 @@ def last_git_tag() -> str | None:
 
 
 def get_commit_diff(repo_root: Path, rev: str) -> str:
-    """Return the patch for a single commit-ish (without the commit header)."""
+    """Return the patch for a single commit-ish, honoring `.caiignore`.
+
+    The commit header is left out, and so is the message of an annotated tag:
+    ``^{commit}`` resolves the tag to its commit.
+    """
+    show = ["show", "--format=", f"{rev}^{{commit}}"]
+    excludes = _ignored_pathspecs(repo_root, show)
     return subprocess.check_output(
-        ["git", "-C", str(repo_root), "show", rev, "--format=", "--patch"],
+        [*_GIT, *show, "--patch", *_PATCH_FLAGS, "--", ":/", *excludes],
         text=True,
+        cwd=repo_root,
     ).strip()
 
 
 def staged_file_names(repo_root: Path) -> list[str]:
     """Return the list of staged (cached) file paths."""
     out = subprocess.check_output(
-        ["git", "-C", str(repo_root), "diff", "--cached", "--name-only"],
+        [*_GIT, "diff", "--cached", "--name-only"],
         text=True,
+        cwd=repo_root,
     )
     return [line for line in out.splitlines() if line.strip()]
 
@@ -296,11 +315,11 @@ def repo_name_from_root(repo_root: Path | None) -> str | None:
     return name or None
 
 
-def _load_caiignore_patterns(repo_root: Path) -> list[str]:
-    """Read `.caiignore` from the repo root and return its non-empty patterns."""
+def _load_caiignore(repo_root: Path) -> "GitIgnoreSpec | None":
+    """Parse `.caiignore` from the repo root; None if there is nothing to ignore."""
     ignore_file = repo_root / ".caiignore"
     if not ignore_file.exists():
-        return []
+        return None
 
     with open(ignore_file, "r", encoding="utf-8") as f:
         patterns = [
@@ -311,27 +330,76 @@ def _load_caiignore_patterns(repo_root: Path) -> list[str]:
 
     if not patterns:
         log.info("%s is empty. No files excluded.", ignore_file)
+        return None
 
-    return patterns
+    import pathspec
+
+    return pathspec.GitIgnoreSpec.from_lines(patterns)
 
 
 def append_to_caiignore(repo_root: Path, path: str) -> Path:
-    """Append ``path`` as a line to ``<repo>/.caiignore`` if not already present.
+    """Append ``path`` to ``<repo>/.caiignore`` if not already present.
 
+    The line matches exactly this file: a name without a slash would match in
+    every directory, and names such as ``[id].tsx`` contain pattern characters.
     Idempotent; creates the file if missing. Returns the ignore-file path.
     """
+    pattern = re.sub(r"([\\*?\[\]!#])", r"\\\1", path)
+    if "/" not in pattern:
+        pattern = f"/{pattern}"
+
     ignore_file = repo_root / ".caiignore"
     lines: list[str] = []
     if ignore_file.exists():
         lines = ignore_file.read_text(encoding="utf-8").splitlines()
 
-    if path in (line.strip() for line in lines):
+    if pattern in (line.strip() for line in lines):
         return ignore_file
 
-    lines.append(path)
+    lines.append(pattern)
     ignore_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
     log.info("Added %s to %s", path, ignore_file)
     return ignore_file
+
+
+def _ignored_root(path: str, spec: "GitIgnoreSpec") -> str | None:
+    """Return the topmost part of ``path`` that ``spec`` matches, if any.
+
+    That is a parent directory (``vendor/``) or the file itself. Checking the
+    parents first is what git does: a file below an ignored directory cannot be
+    included again with ``!``.
+    """
+    # All parents except ".", topmost first.
+    parents = [f"{parent}/" for parent in PurePosixPath(path).parents][-2::-1]
+    return next((part for part in [*parents, path] if spec.match_file(part)), None)
+
+
+def _ignored_pathspecs(
+    repo_root: Path,
+    git_args: Sequence[str],
+    run_cmd: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+) -> list[str]:
+    """Return pathspecs that exclude what `.caiignore` matches from a diff.
+
+    Git's own pathspecs are not gitignore patterns (``foo`` matches at the root
+    only, ``!foo`` means nothing), so the changed files are matched here and
+    handed to git as literal paths. ``git_args`` is the ``diff`` or ``show``
+    command. Raises CalledProcessError if git fails.
+    """
+    spec = _load_caiignore(repo_root)
+    if spec is None:
+        return []
+
+    # --no-renames lists the old name of a renamed file too.
+    list_names = [*git_args, "--name-only", "--no-renames", "-z", "--", ":/"]
+    result = run_cmd(
+        [*_GIT, "-C", str(repo_root), *list_names],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    roots = {_ignored_root(name, spec) for name in result.stdout.split("\0")}
+    return [f":(top,exclude,literal){root}" for root in sorted(filter(None, roots))]
 
 
 def git_diff_excluding(
@@ -341,27 +409,23 @@ def git_diff_excluding(
     files: Sequence[str] | None = None,
 ) -> str:
     """Run `git diff --cached` honoring `.caiignore` and an optional file whitelist."""
-    exclude_files = _load_caiignore_patterns(repo_root)
-
-    # `:/` and `top` anchor pathspecs at the repo root, so running from a
-    # subdirectory still sees every staged file (the commit includes them all)
-    # and `.caiignore` patterns match relative to the root. `files` stay
-    # relative to the user's cwd, as typed. A leading `/` is dropped: `top`
-    # already anchors at the root, and in long form it would mean an
-    # absolute path that silently matches nothing.
-    cmd = ["git", "diff", "--cached", "--"]
-    if files:
-        cmd.extend(files)
-    else:
-        cmd.append(":/")
-    cmd.extend(f":(top,exclude){pattern.lstrip('/')}" for pattern in exclude_files)
-
-    result = run_cmd(cmd, capture_output=True, text=True, check=False)
-    if result.returncode != 0:
-        log.error("git diff failed: %s", result.stderr.strip())
+    # `:/` is the repo root, so running from a subdirectory still sees every
+    # staged file (the commit includes them all). `files` stay relative to the
+    # user's cwd, as typed.
+    diff = ["diff", "--cached"]
+    output = ""
+    try:
+        excludes = _ignored_pathspecs(repo_root, diff, run_cmd)
+        output = run_cmd(
+            [*_GIT, *diff, *_PATCH_FLAGS, "--", *(files or [":/"]), *excludes],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+    except subprocess.CalledProcessError as exc:
+        log.error("git diff failed: %s", (exc.stderr or "").strip())
         exit_func(1)
-
-    return result.stdout
+    return output
 
 
 # Where an independently trimmable part of an LLM payload starts: one file's
@@ -434,23 +498,6 @@ def apply_diff_limit(text: str, config: dict, *, label: str = "Input") -> str:
     return text
 
 
-def _matches_caiignore(path: str, patterns: Sequence[str]) -> bool:
-    """Return True if `path` matches any of the `.caiignore` patterns.
-
-    Uses gitignore semantics via ``pathspec.GitWildMatchPattern`` so
-    users get the behavior they expect: ``**`` recursion, ``!negation``
-    re-inclusion, and directory-anchored patterns (``/foo`` matches at
-    the repo root only; ``foo`` matches anywhere).
-    """
-    if not patterns:
-        return False
-
-    import pathspec
-
-    spec = pathspec.GitIgnoreSpec.from_lines(patterns)
-    return spec.match_file(path)
-
-
 def _is_binary_file(path: Path) -> bool:
     """Heuristic binary-file check: look for a NUL byte in the first 8KB."""
     try:
@@ -471,16 +518,11 @@ def collect_staged_file_contents(
     files that have been deleted from the working tree and binary files.
     Returns an empty string if nothing qualifies.
     """
-    exclude_patterns = _load_caiignore_patterns(repo_root)
+    ignored = _load_caiignore(repo_root)
 
     # Same pathspec rules as git_diff_excluding: whole repo by default,
     # `files` relative to the user's cwd. Output names are root-relative.
-    cmd = ["git", "diff", "--cached", "--name-only", "--"]
-    if files:
-        cmd.extend(files)
-    else:
-        cmd.append(":/")
-
+    cmd = [*_GIT, "diff", "--cached", "--name-only", "--", *(files or [":/"])]
     result = run_cmd(cmd, capture_output=True, text=True, check=False)
     if result.returncode != 0:
         log.error("git diff --name-only failed: %s", result.stderr.strip())
@@ -493,7 +535,7 @@ def collect_staged_file_contents(
     chunks: list[str] = []
     included: list[str] = []
     for name in staged_names:
-        if exclude_patterns and _matches_caiignore(name, exclude_patterns):
+        if ignored and _ignored_root(name, ignored):
             log.debug("Skipping %s (matches .caiignore)", name)
             continue
 
@@ -553,9 +595,11 @@ def detect_base_branch(
     """Resolve the repository's base branch.
 
     Order of attempts:
-    1. `origin/HEAD` (the remote's default branch).
-    2. local `main`.
-    3. local `master`.
+    1. `origin/HEAD` (the remote's default branch, such as `origin/main`).
+    2. `origin/main`, then local `main`.
+    3. `origin/master`, then local `master`.
+
+    The remote branch wins because a local one is often outdated or missing.
 
     Raises ValueError if none of these are present.
     """
@@ -567,26 +611,25 @@ def detect_base_branch(
             check=True,
         )
         ref = result.stdout.strip()
-        if ref.startswith("origin/"):
-            return ref[len("origin/") :]  # type: ignore[misc]  # mypy E203
         if ref:
             return ref
     except subprocess.CalledProcessError:
-        log.debug("origin/HEAD not set; trying local fallbacks.")
+        log.debug("origin/HEAD not set; trying the usual names.")
 
-    for candidate in ("main", "master"):
+    for candidate in ("origin/main", "main", "origin/master", "master"):
+        namespace = "remotes" if candidate.startswith("origin/") else "heads"
         rc = run_cmd(
-            ["git", "show-ref", "--verify", "--quiet", f"refs/heads/{candidate}"],
+            ["git", "show-ref", "--verify", "--quiet", f"refs/{namespace}/{candidate}"],
             capture_output=True,
             text=True,
             check=False,
         ).returncode
         if rc == 0:
-            log.debug("Using local '%s' as base branch.", candidate)
+            log.debug("Using '%s' as base branch.", candidate)
             return candidate
 
     raise ValueError(
-        "Could not determine base branch. Set origin/HEAD or pass --base <branch>."
+        "Could not determine base branch: found neither origin/HEAD, main nor master."
     )
 
 

@@ -109,6 +109,15 @@ def _endpoint_url(block: Dict[str, Any], default_base: str, path: str) -> str:
     return base if base.endswith(path) else base + path
 
 
+def _require_text(provider: str, text: str | None, reason: str | None) -> str:
+    """Strip the reply, or explain why there is none (blocked, cut off, refused)."""
+    text = (text or "").strip()
+    if not text:
+        detail = f" (reason: {reason})" if reason else ""
+        raise ValueError(f"{provider} returned an empty response{detail}.")
+    return text
+
+
 _RETRY_STATUS_CODES = (429, 500, 502, 503, 504)
 _RETRY_TOTAL = 3
 _RETRY_BACKOFF_FACTOR = 0.5
@@ -121,9 +130,13 @@ def _build_retrying_session() -> requests.Session:
     backoff. ``raise_for_status`` is still required at the call site so
     final non-retried failures surface as ``requests.HTTPError`` for the
     central error classifier in ``validate.py``.
+
+    ``read=False``: a request that got no answer in time is not repeated. The
+    provider may still be working on it, so each repeat can be billed again.
     """
     retry = Retry(
         total=_RETRY_TOTAL,
+        read=False,
         backoff_factor=_RETRY_BACKOFF_FACTOR,
         status_forcelist=_RETRY_STATUS_CODES,
         allowed_methods=frozenset({"GET", "POST"}),
@@ -1156,14 +1169,9 @@ class CommitMessageGenerator:
             usage.get("completion_tokens"),
         )
 
-        # Some models (e.g. reasoning models that hit a stop/refusal) return
-        # ``None`` content; ``.strip()`` on that would raise AttributeError.
-        # Surface a clean ValueError that ``_validate_llm_call`` can classify.
-        text = data["choices"][0]["message"]["content"]
-        if not text:
-            raise ValueError(f"{provider} returned an empty response.")
-
-        return text.strip()
+        choice = (data.get("choices") or [{}])[0]
+        text = (choice.get("message") or {}).get("content")
+        return _require_text(provider, text, choice.get("finish_reason"))
 
     def generate_anthropic(
         self,
@@ -1228,7 +1236,10 @@ class CommitMessageGenerator:
             usage.get("output_tokens"),
         )
 
-        return data["content"][0]["text"].strip()
+        # Newer models think by default, and thinking blocks come first.
+        blocks = data.get("content") or []
+        text = "".join(block.get("text", "") for block in blocks)
+        return _require_text("anthropic", text, data.get("stop_reason"))
 
     def generate_gemini(
         self,
@@ -1285,7 +1296,14 @@ class CommitMessageGenerator:
             usage.get("candidatesTokenCount"),
         )
 
-        return data["candidates"][0]["content"]["parts"][0]["text"].strip()
+        # A blocked prompt has no candidates, a blocked or cut off reply no parts.
+        candidate = (data.get("candidates") or [{}])[0]
+        parts = (candidate.get("content") or {}).get("parts") or []
+        text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+        reason = candidate.get("finishReason") or (
+            data.get("promptFeedback") or {}
+        ).get("blockReason")
+        return _require_text("gemini", text, reason)
 
     def _ollama_startup_timeout(self) -> float:
         """Seconds to wait for ``ollama serve`` to come up. Configurable

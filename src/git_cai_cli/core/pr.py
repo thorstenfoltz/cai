@@ -93,7 +93,7 @@ def run_pr(
     try:
         base_branch = base_override or detect_base_branch()
     except ValueError as e:
-        log.error("%s", e)
+        log.error("%s Set it with --base BRANCH.", e)
         raise typer.Exit(code=1)
 
     log.info("Using base branch: %s", base_branch)

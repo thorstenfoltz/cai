@@ -55,33 +55,25 @@ def test_detect_base_branch_uses_origin_head():
             return _completed(0, stdout="origin/develop\n")
         raise AssertionError(f"unexpected cmd: {cmd}")
 
-    assert detect_base_branch(run_cmd=fake_run) == "develop"
+    assert detect_base_branch(run_cmd=fake_run) == "origin/develop"
 
 
-def test_detect_base_branch_falls_back_to_main():
+@pytest.mark.parametrize(
+    "existing,expected",
+    [
+        (["heads/main", "remotes/origin/main"], "origin/main"),
+        (["heads/main", "remotes/origin/master"], "main"),
+        (["heads/master", "remotes/origin/master"], "origin/master"),
+        (["heads/master"], "master"),
+    ],
+)
+def test_detect_base_branch_fallback_order(existing, expected):
     def fake_run(cmd, **kwargs):
         if "symbolic-ref" in cmd:
             raise subprocess.CalledProcessError(1, cmd)
-        if "show-ref" in cmd and "refs/heads/main" in cmd:
-            return _completed(0)
-        if "show-ref" in cmd and "refs/heads/master" in cmd:
-            return _completed(1)
-        raise AssertionError(f"unexpected cmd: {cmd}")
+        return _completed(0 if cmd[-1].removeprefix("refs/") in existing else 1)
 
-    assert detect_base_branch(run_cmd=fake_run) == "main"
-
-
-def test_detect_base_branch_falls_back_to_master():
-    def fake_run(cmd, **kwargs):
-        if "symbolic-ref" in cmd:
-            raise subprocess.CalledProcessError(1, cmd)
-        if "show-ref" in cmd and "refs/heads/main" in cmd:
-            return _completed(1)
-        if "show-ref" in cmd and "refs/heads/master" in cmd:
-            return _completed(0)
-        raise AssertionError(f"unexpected cmd: {cmd}")
-
-    assert detect_base_branch(run_cmd=fake_run) == "master"
+    assert detect_base_branch(run_cmd=fake_run) == expected
 
 
 def test_detect_base_branch_raises_when_nothing_found():
@@ -200,7 +192,7 @@ def test_run_pr_writes_to_stdout_by_default(mock_repo_root, base_config, capsys)
             return "BASE"
         if cmd[:3] == ["git", "--no-pager", "log"]:
             return "feat: add thing\n\nbody\n"
-        if cmd[:3] == ["git", "diff", "--name-only"]:
+        if "--name-only" in cmd:
             return "src/foo.py\n"
         raise AssertionError(f"unexpected cmd: {cmd}")
 
@@ -234,7 +226,7 @@ def test_run_pr_writes_to_file_when_configured(mock_repo_root, base_config):
             return "BASE"
         if cmd[:3] == ["git", "--no-pager", "log"]:
             return "feat: add thing"
-        if cmd[:3] == ["git", "diff", "--name-only"]:
+        if "--name-only" in cmd:
             return "src/foo.py"
         raise AssertionError(f"unexpected cmd: {cmd}")
 
@@ -266,7 +258,7 @@ def test_run_pr_uses_explicit_base_override(mock_repo_root, base_config, capsys)
             return "BASE"
         if cmd[:3] == ["git", "--no-pager", "log"]:
             return "msg"
-        if cmd[:3] == ["git", "diff", "--name-only"]:
+        if "--name-only" in cmd:
             return "f.py"
         raise AssertionError(f"unexpected cmd: {cmd}")
 
@@ -300,7 +292,7 @@ def test_run_pr_classifies_auth_error(mock_repo_root, base_config, caplog):
             return "BASE"
         if cmd[:3] == ["git", "--no-pager", "log"]:
             return "feat: add thing"
-        if cmd[:3] == ["git", "diff", "--name-only"]:
+        if "--name-only" in cmd:
             return "src/foo.py"
         raise AssertionError(f"unexpected cmd: {cmd}")
 

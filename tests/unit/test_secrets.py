@@ -18,6 +18,10 @@ REAL_AWS = "AKIAZ2Q7K9PLMN3WX1VD"
 REAL_OPENAI = "sk-abcdef0123456789abcdef"
 REAL_GITHUB = "ghp_0123456789ABCDEFabcdef0123456789"
 
+# Split so that secret scanners do not flag this file. The bodies contain the
+# `-` and `_` that real keys have.
+BODY = "aB3dE5gH7jK9_mN1pQ3-sT5vW7yZ9bC1dF3hJ5kL7nP9rS1tV3xY5"
+
 SECRET_DIFF = f"diff --git a/x b/x\n+{REAL_AWS}\n"
 
 
@@ -44,6 +48,14 @@ def _gen(default_model="openai", **cfg):
         (f"token = {REAL_OPENAI}", "OpenAI-style key"),
         (REAL_GITHUB, "GitHub token"),
         ("-----BEGIN RSA PRIVATE KEY-----", "private key"),
+        ("ASIA" + REAL_AWS[4:], "AWS access key"),
+        ("key: sk-" + "ant-api03-" + BODY, "Anthropic key"),
+        ("key: sk-" + "proj-" + BODY, "OpenAI-style key"),
+        ("key: sk-" + "svcacct-" + BODY, "OpenAI-style key"),
+        ("key: sk-" + "or-v1-" + "0a1b2c3d" * 8, "OpenAI-style key"),
+        ("key: gsk" + "_" + BODY.replace("-", "").replace("_", ""), "Groq key"),
+        ("key: xai" + "-" + BODY.replace("-", "").replace("_", ""), "xAI key"),
+        ("github" + "_pat_" + BODY.replace("-", ""), "GitHub token"),
     ],
 )
 def test_scan_detects(text, rule):
@@ -61,6 +73,7 @@ def test_scan_clean_text_has_no_findings():
         "api_key = config.get('api_key')",
         "secret_token = compute_hash(payload)",
         "sk-spinner-loading-animation-wrapper",  # css-ish, not an OpenAI key
+        "sk-admin-dashboard-settings-panel",
     ],
 )
 def test_scan_ignores_generic_false_positives(text):
@@ -74,6 +87,11 @@ def test_scan_ignores_generic_false_positives(text):
         "AKIAEXAMPLEKEY123456",  # contains a dummy marker
         "ghp_" + "a" * 36,  # repeated-character filler
         "sk-" + "0" * 24,  # repeated-character filler
+        "sk-" + "ant-api03-" + "x" * 60,
+        "sk-" + "proj-" + "x" * 60,
+        "gsk_" + "x" * 52,
+        "xai-" + "x" * 60,
+        "github_pat_" + "x" * 60,
     ],
 )
 def test_scan_ignores_placeholders(text):

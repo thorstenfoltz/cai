@@ -442,6 +442,6 @@ def run(
 
     if crazy:
         rc = manager.commit_crazy(commit_message, amend=is_amend)
-        raise typer.Exit(code=rc)
-
-    commit_with_edit_template(commit_message, amend=is_amend)
+    else:
+        rc = commit_with_edit_template(commit_message, amend=is_amend)
+    raise typer.Exit(code=rc)

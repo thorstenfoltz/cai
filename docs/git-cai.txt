@@ -691,8 +691,9 @@ changed via `pr_file_name`. Configuration follows the same precedence as
 every other key (repository config wins; otherwise home config; otherwise
 built-in defaults).
 +
-The base branch is auto-detected in this order: `origin/HEAD`, then local
-`main`, then local `master`. Use `--base` to override.
+The base branch is auto-detected in this order: `origin/HEAD`, `origin/main`,
+local `main`, `origin/master`, local `master`. The remote branch comes first
+because a local one is often outdated. Use `--base` to override.
 +
 Cannot be combined with `--amend`, `--list`, `--squash`, or `--update`.
 Can be combined with `--context` to inject extra context (e.g. a ticket
@@ -707,8 +708,8 @@ git cai -r -x "Closes JIRA-1234"
 
 --base BRANCH::
 Explicit base branch for `--PR`. Overrides the auto-detection chain
-(`origin/HEAD` -> `main` -> `master`). Useful for repositories whose base
-branch is not `main`/`master` or that lack `origin/HEAD`.
+(`origin/HEAD` -> `origin/main` -> `main` -> `origin/master` -> `master`).
+Useful for repositories whose base branch has another name.
 +
 Only meaningful in combination with `--PR` (`-r`).
 +
@@ -742,7 +743,9 @@ messages, sends them to the LLM, and opens the editor for review. After
 confirmation, a soft reset is performed and the squashed commit is created.
 +
 Without an argument, all commits since the branch diverged from the base
-branch are squashed (default behaviour).
+branch are squashed (default behaviour). The base branch is detected as for
+`--PR`. If there is none, or you are on it, git-cai changes nothing and asks
+for a number instead.
 +
 With a number `N`, the last N commits are squashed. If N exceeds the number
 of commits on this branch (since it diverged), a warning is shown and
@@ -754,6 +757,9 @@ commit are squashed. The commit must exist in the current branch history.
 +
 This rewrites history. A force push is required to update a remote branch.
 git-cai will prompt before executing the force push.
++
+If the squash commit fails, for example because a hook rejects it, the branch
+is restored. A cancelled or failed squash exits with a nonzero code.
 +
 ----
 git cai -s
@@ -767,6 +773,8 @@ is 30 seconds for remote providers, 60 seconds for Copilot and for Gemini (Flash
 Lite can queue for up to 30 seconds) and 300 seconds for Ollama (since local generation can be
 significantly slower). The override applies uniformly to whichever provider is
 selected for this run, including those with their own `<provider>.timeout`.
+A request that timed out is not repeated, because the provider may still
+process and bill it.
 +
 To change the default permanently, set `timeout: <seconds>` in
 `cai_config.yml` or the home config:
@@ -1172,8 +1180,9 @@ Available configuration keys:
   secrets before sending to the LLM (`true`/`false`, default `true`). On a
   match the send is blocked and you are asked to confirm (or pass
   `--allow-secrets`); each finding reports the file and line. Only distinctive
-  credential formats are flagged (private keys, AWS/GitHub/Slack/Google/OpenAI
-  keys); obvious placeholders (values containing `example`, `sample`, `dummy`,
+  credential formats are flagged (private keys and AWS, Anthropic, OpenAI,
+  OpenRouter, Groq, xAI, GitHub, Slack and Google keys, but not Mistral keys,
+  which have no recognizable format); obvious placeholders (values containing `example`, `sample`, `dummy`,
   and repeated-character filler) are ignored. Local providers (Ollama) skip the
   scan, since nothing leaves the machine. Custom providers are always scanned,
   even with `requires_token: false`, since the diff may leave the machine. When you confirm a flagged send in an
@@ -1282,8 +1291,10 @@ Optional repository-specific configuration. When present, replaces the home
 config entirely for that repository.
 
 `<repo-root>/.caiignore`::
-Optional ignore file. Patterns are appended as exclusions when git-cai runs
-`git diff --cached`.
+Optional ignore file with the same syntax as `.gitignore`. Matching files are
+left out of every diff that git-cai sends, including those of `--amend`,
+`--explain` and `--split`. Their names can still appear in the file lists of
+`--split`, `--PR` and `--changelog`.
 
 EDITOR
 ------

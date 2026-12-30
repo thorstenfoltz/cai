@@ -25,7 +25,6 @@ from git_cai_cli.core.gitutils import (
     commit_log_range,
     commit_with_edit_template,
     find_git_root,
-    get_commit_diff,
     get_current_branch,
     get_git_editor,
     git_diff_excluding,
@@ -58,7 +57,7 @@ def test_append_to_caiignore_preserves_existing(tmp_path):
     append_to_caiignore(tmp_path, "new.py")
     assert (tmp_path / ".caiignore").read_text().splitlines() == [
         "existing.py",
-        "new.py",
+        "/new.py",
     ]
 
 
@@ -229,69 +228,42 @@ def test_get_current_branch_not_in_repo():
 # ------------------------------------------------------------------------------
 
 
-def test_git_diff_excluding_reads_ignore_file_and_excludes_patterns(tmp_path):
-    """
-    git_diff_excluding() should append :(top,exclude)pattern for each line in .caiignore.
-    """
-    repo_root = tmp_path
-    ignore_file = repo_root / ".caiignore"
-    ignore_file.write_text("*.pyc\n# comment\nbuild/\n")
+def _git_mock(names="", diff="diff output", calls=None):
+    """Fake `run_cmd`: answers the name listing with ``names``, else ``diff``."""
 
-    mock_proc = MagicMock()
-    mock_proc.returncode = 0
-    mock_proc.stdout = "diff output"
+    def run(cmd, **kwargs):
+        if calls is not None:
+            calls.append(cmd)
+        return MagicMock(returncode=0, stdout=names if "-z" in cmd else diff)
 
-    def fake_run(cmd, capture_output, text, check):
-        # Ensure ignore patterns were added
-        assert ":(top,exclude)*.pyc" in cmd
-        assert ":(top,exclude)build/" in cmd
-        return mock_proc
-
-    output = git_diff_excluding(repo_root, run_cmd=fake_run)
-    assert output == "diff output"
+    return run
 
 
-def test_git_diff_excluding_exits_on_failure(tmp_path):
+def test_git_diff_excluding_passes_ignored_files_as_literal_paths(tmp_path):
+    (tmp_path / ".caiignore").write_text("*.pyc\n# comment\nbuild/\n")
+    calls: list = []
+    run = _git_mock("a.py\0x/b.pyc\0x/build/c\0x/build/d\0", calls=calls)
+
+    assert git_diff_excluding(tmp_path, run_cmd=run) == "diff output"
+    assert [arg for arg in calls[-1] if arg.startswith(":(")] == [
+        ":(top,exclude,literal)x/b.pyc",
+        ":(top,exclude,literal)x/build/",
+    ]
+
+
+@pytest.mark.parametrize("ignore", ["", "node_modules/\n"])
+def test_git_diff_excluding_exits_on_failure(tmp_path, ignore):
     """
     git_diff_excluding() should call exit_func(1) when diff returns error.
     """
-    repo_root = tmp_path
-    (repo_root / ".caiignore").write_text("node_modules/\n")
-
-    mock_proc = MagicMock()
-    mock_proc.returncode = 123  # triggers exit
-
-    def fake_run(*args, **kwargs):
-        return mock_proc
-
-    exit_called = False
-
-    def fake_exit(code):
-        nonlocal exit_called
-        exit_called = True
-        assert code == 1
-
-    git_diff_excluding(repo_root, run_cmd=fake_run, exit_func=fake_exit)
-    assert exit_called is True
-
-
-def test_git_diff_excluding_uses_check_false(tmp_path):
-    """
-    git_diff_excluding() should pass check=False so manual error handling works.
-    """
-    repo_root = tmp_path
-
-    captured_kwargs = {}
+    (tmp_path / ".caiignore").write_text(ignore)
 
     def fake_run(cmd, **kwargs):
-        captured_kwargs.update(kwargs)
-        mock_proc = MagicMock()
-        mock_proc.returncode = 0
-        mock_proc.stdout = "diff"
-        return mock_proc
+        raise subprocess.CalledProcessError(123, cmd, stderr="fatal: broken")
 
-    git_diff_excluding(repo_root, run_cmd=fake_run)
-    assert captured_kwargs.get("check") is False
+    codes: list[int] = []
+    git_diff_excluding(tmp_path, run_cmd=fake_run, exit_func=codes.append)
+    assert codes == [1]
 
 
 def test_git_diff_excluding_no_caiignore(tmp_path):
@@ -302,7 +274,7 @@ def test_git_diff_excluding_no_caiignore(tmp_path):
 
     def fake_run(cmd, **kwargs):
         # No :! patterns should be in the command
-        assert not any(arg.startswith(":(top,exclude)") for arg in cmd)
+        assert not any(arg.startswith(":(top,exclude") for arg in cmd)
         mock_proc = MagicMock()
         mock_proc.returncode = 0
         mock_proc.stdout = "diff output"
@@ -320,7 +292,7 @@ def test_git_diff_excluding_empty_caiignore(tmp_path):
     (repo_root / ".caiignore").write_text("# only comments\n\n")
 
     def fake_run(cmd, **kwargs):
-        assert not any(arg.startswith(":(top,exclude)") for arg in cmd)
+        assert not any(arg.startswith(":(top,exclude") for arg in cmd)
         mock_proc = MagicMock()
         mock_proc.returncode = 0
         mock_proc.stdout = "diff output"
@@ -339,23 +311,18 @@ def test_git_diff_excluding_with_files_filter(tmp_path):
     """When `files` is provided, the diff command targets those paths."""
     repo_root = tmp_path
     (repo_root / ".caiignore").write_text("*.pyc\n")
+    calls: list = []
 
-    captured_cmd = []
-
-    def fake_run(cmd, **kwargs):
-        captured_cmd.extend(cmd)
-        mock_proc = MagicMock()
-        mock_proc.returncode = 0
-        mock_proc.stdout = "diff output"
-        return mock_proc
-
-    git_diff_excluding(repo_root, run_cmd=fake_run, files=["a.py", "b.py"])
+    git_diff_excluding(
+        repo_root, run_cmd=_git_mock("c.pyc\0", calls=calls), files=["a.py", "b.py"]
+    )
+    captured_cmd = calls[-1]
 
     # Command should contain the selected files after `--`
     assert "a.py" in captured_cmd
     assert "b.py" in captured_cmd
     # Excludes still apply
-    assert ":(top,exclude)*.pyc" in captured_cmd
+    assert ":(top,exclude,literal)c.pyc" in captured_cmd
     # The whole-repo `:/` pathspec must NOT be present when files are passed
     assert ":/" not in captured_cmd
 
@@ -646,7 +613,13 @@ def test_commit_with_edit_template_runs_git_commit(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-from git_cai_cli.core.gitutils import _matches_caiignore as _ci_matches  # noqa: E402
+from git_cai_cli.core.gitutils import _ignored_root  # noqa: E402
+
+
+def _ci_matches(path, patterns):
+    import pathspec
+
+    return _ignored_root(path, pathspec.GitIgnoreSpec.from_lines(patterns))
 
 
 def test_caiignore_double_star_recurses():
@@ -715,7 +688,7 @@ def test_changed_files_range_calls_git_diff():
         return_value="a.py\nb.py\n",
     ) as co:
         assert changed_files_range("v1.0.0..HEAD") == "a.py\nb.py"
-    assert co.call_args[0][0] == ["git", "diff", "--name-only", "v1.0.0..HEAD"]
+    assert co.call_args[0][0][-3:] == ["diff", "--name-only", "v1.0.0..HEAD"]
 
 
 def test_last_git_tag_returns_tag():
@@ -734,34 +707,10 @@ def test_last_git_tag_returns_none_without_tags():
         assert last_git_tag() is None
 
 
-def test_get_commit_diff_shows_single_commit():
-    with patch(
-        "git_cai_cli.core.gitutils.subprocess.check_output",
-        return_value="patch text\n",
-    ) as co:
-        assert get_commit_diff(Path("/repo"), "abc123") == "patch text"
-    assert co.call_args[0][0] == [
-        "git",
-        "-C",
-        "/repo",
-        "show",
-        "abc123",
-        "--format=",
-        "--patch",
-    ]
-
-
 def test_staged_file_names_skips_blank_lines():
     with patch(
         "git_cai_cli.core.gitutils.subprocess.check_output",
         return_value="a.py\n\nb.py\n",
     ) as co:
         assert staged_file_names(Path("/repo")) == ["a.py", "b.py"]
-    assert co.call_args[0][0] == [
-        "git",
-        "-C",
-        "/repo",
-        "diff",
-        "--cached",
-        "--name-only",
-    ]
+    assert co.call_args[0][0][-3:] == ["diff", "--cached", "--name-only"]
