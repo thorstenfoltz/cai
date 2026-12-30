@@ -660,3 +660,34 @@ def test_validate_llm_call_unrelated_exception_propagates():
 
     with pytest.raises(RuntimeError, match="boom"):
         _validate_llm_call(fn, token="t")
+
+
+@pytest.mark.parametrize(
+    "error,expected",
+    [
+        (requests.ReadTimeout("read timed out"), "--timeout"),
+        (requests.ConnectTimeout("connect timed out"), "Could not reach"),
+        (requests.ConnectionError("name resolution failed"), "Could not reach"),
+        (requests.TooManyRedirects("loop"), "loop"),
+    ],
+)
+def test_validate_llm_call_network_errors_are_readable(error, expected, caplog):
+    """Callers only catch ValueError, so anything else ended in a traceback."""
+
+    def fn():
+        raise error
+
+    with pytest.raises(ValueError, match=expected):
+        _validate_llm_call(fn, token="t")
+
+    assert "Traceback" not in caplog.text
+
+
+def test_validate_llm_call_does_not_log_a_traceback_for_worded_errors(caplog):
+    def fn():
+        raise ValueError("gemini returned an empty response (SAFETY).")
+
+    with pytest.raises(ValueError, match="SAFETY"):
+        _validate_llm_call(fn, token="t")
+
+    assert "Traceback" not in caplog.text

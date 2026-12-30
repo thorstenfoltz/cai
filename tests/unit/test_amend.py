@@ -2,6 +2,7 @@
 Unit tests for the --amend / -A feature.
 """
 
+import subprocess
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -89,13 +90,11 @@ def test_get_last_commit_diff_success(tmp_path):
 
 def test_get_last_commit_diff_no_commits(tmp_path):
     """get_last_commit_diff should return empty string when there's no previous commit."""
-    mock_proc = MagicMock()
-    mock_proc.returncode = 128
-    mock_proc.stderr = "fatal: bad revision 'HEAD~1..HEAD'"
-    mock_proc.stdout = ""
 
-    result = get_last_commit_diff(tmp_path, run_cmd=lambda *a, **kw: mock_proc)
-    assert result == ""
+    def fake_run(cmd, **kwargs):
+        raise subprocess.CalledProcessError(128, cmd, stderr="fatal: bad revision")
+
+    assert get_last_commit_diff(tmp_path, run_cmd=fake_run) == ""
 
 
 # ----------------------

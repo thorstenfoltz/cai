@@ -38,9 +38,23 @@ class SecretLeakError(Exception):
 # was removed because it flagged ordinary code, config, hashes, and test data.
 _PATTERNS: list[tuple[str, re.Pattern]] = [
     ("private key", re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----")),
-    ("AWS access key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
-    ("OpenAI-style key", re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9]{20,}\b")),
-    ("GitHub token", re.compile(r"\bgh[opsur]_[A-Za-z0-9]{20,}\b")),
+    ("AWS access key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
+    ("Anthropic key", re.compile(r"\bsk-ant-[A-Za-z0-9_-]{40,}")),
+    (
+        # The long form allows `-` and `_`, so it needs a known prefix and more
+        # characters to not match CSS classes such as `sk-toggleable__content`.
+        "OpenAI-style key",
+        re.compile(
+            r"\bsk-(?:proj-)?[A-Za-z0-9]{20,}\b"
+            r"|\bsk-(?:proj|svcacct|admin|or)-[A-Za-z0-9_-]{40,}"
+        ),
+    ),
+    ("Groq key", re.compile(r"\bgsk_[A-Za-z0-9]{40,}\b")),
+    ("xAI key", re.compile(r"\bxai-[A-Za-z0-9]{40,}\b")),
+    (
+        "GitHub token",
+        re.compile(r"\bgh[opsur]_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{40,}\b"),
+    ),
     (
         "Slack token",
         re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b|\bxapp-[A-Za-z0-9-]{10,}\b"),
@@ -61,7 +75,9 @@ _DUMMY_MARKERS = (
 )
 # Strips a known credential prefix so the random "body" can be inspected.
 _PREFIX_RE = re.compile(
-    r"^(?:sk-(?:proj-)?|gh[opsur]_|AKIA|AIza|xox[baprs]-|xapp-)", re.IGNORECASE
+    r"^(?:sk-(?:ant-[a-z0-9]+-|or-v1-|(?:proj|svcacct|admin)-)?|gsk_|xai-"
+    r"|gh[opsur]_|github_pat_|AKIA|ASIA|AIza|xox[baprs]-|xapp-)",
+    re.IGNORECASE,
 )
 
 

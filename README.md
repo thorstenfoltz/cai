@@ -29,7 +29,7 @@ Anthropic and OpenAI can also run on a Claude or ChatGPT subscription instead of
 
 ## Prerequisites
 
-- Python 3.10 or higher
+- Python 3.11 or higher
 - [pipx](https://pypi.org/project/pipx/)
 - Either:
   - Ollama installed and running locally, or
@@ -125,7 +125,8 @@ To exclude specific files or directories from being considered when generating c
 - Files listed in `.gitignore` are **always excluded**
 - `.caiignore` is intended for tracked files that should **not** influence commit messages
 
-The syntax is identical to `.gitignore`.
+The syntax is identical to `.gitignore`. It applies to every mode that sends a
+diff, including `--amend`, `--explain` and `--split`.
 
 ---
 
@@ -358,9 +359,9 @@ In addition to `git cai`, the following options are available:
   - `--reset-stats` – delete all rows from the local stats DB
 - `-R`, `--release` – print release notes for the commits since the most recent tag, grouped by change type; output is only the notes, so it pipes into a file or `git tag -a -F -`
 - `-r`, `--PR` – generate a Pull Request description from the commits between the current branch and its base (prints to stdout by default; set `pr_to_file=true` to write a Markdown file)
-- `--base` `BRANCH` – explicit base branch for `--PR` (overrides auto-detection: `origin/HEAD` → `main` → `master`)
+- `--base` `BRANCH` – explicit base branch for `--PR` (overrides auto-detection: `origin/HEAD` → `origin/main` → `main` → `origin/master` → `master`)
 - `-S`, `--set` – set a config value (`key=value`) in repo config (requires existing repo config)
-- `-s`, `--squash` `[N|HASH]` – squash commits on the current branch and summarize them. Without argument: squash all since branch checkout. With a number: squash the last N commits. With a commit hash: squash up to and including that commit
+- `-s`, `--squash` `[N|HASH]` – squash commits on the current branch and summarize them. Without argument: all since the branch left its base (detected as for `--PR`). With a number: the last N commits. With a commit hash: up to and including that commit
 - `-y`, `--style` `STYLE` – override the commit message style for this invocation (e.g. `funny`, `neutral`, `none`); validated against the supported styles
 - `-L`, `--language` `CODE` – override the commit message language for this invocation (e.g. `de`, `fr`, `none`); validated against supported codes
 - `-e`, `--emoji` / `--no-emoji` – override emoji usage for this invocation (use `--no-emoji` to disable when config enables it)
@@ -445,9 +446,10 @@ git cai -r --base develop       # explicit base branch
 git cai -r -x "Closes JIRA-1234"  # add extra context
 ```
 
-The base branch is auto-detected in this order: `origin/HEAD`, then local
-`main`, then local `master`. Use `--base` for repositories with non-standard
-layouts or no `origin/HEAD`.
+The base branch is auto-detected in this order: `origin/HEAD`, `origin/main`,
+local `main`, `origin/master`, local `master`. The remote branch comes first
+because a local one is often outdated. Use `--base` if your base branch has
+another name.
 
 By default the description is printed to stdout. To write it to a file in the
 repository root instead, set `pr_to_file: true`:
@@ -580,8 +582,9 @@ non-zero if any check fails, so it works in scripts and CI.
 ### Secret scanning
 
 Before any diff leaves your machine, cai scans it for likely credentials
-(private keys, AWS, OpenAI, GitHub, Slack, and Google keys). When something is
-found, the location is shown as `path:line` with a masked value and you are
+(private keys and AWS, Anthropic, OpenAI, OpenRouter, Groq, xAI, GitHub, Slack,
+and Google keys). Mistral keys have no recognizable format and are not detected.
+When something is found, the location is shown as `path:line` with a masked value and you are
 asked to confirm before anything is sent.
 
 ```sh

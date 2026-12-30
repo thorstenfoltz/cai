@@ -24,6 +24,15 @@ def mock_repo_root() -> Path:
     return Path("/fake/repo")
 
 
+@pytest.fixture(autouse=True)
+def base_branch():
+    """Keep the real repository these tests run in out of the base detection."""
+    with patch(
+        "git_cai_cli.core.squash.detect_base_branch", return_value="origin/main"
+    ):
+        yield
+
+
 @pytest.fixture
 def mock_generator() -> MagicMock:
     """
@@ -58,14 +67,14 @@ def clean_git_state() -> typing.Callable:
             return "false"
         if cmd[:3] == ["git", "diff", "--cached"]:
             return ""
-        if cmd[:2] == ["git", "diff"]:
+        if "diff" in cmd:
             return ""
+        if cmd == ["git", "rev-parse", "HEAD"]:
+            return "HEAD_HASH"
         if cmd[:2] == ["git", "--no-pager"] and "log" in cmd:
             return "commit 1\ncommit 2"
         if "merge-base" in cmd:
             return "BASE"
-        if "symbolic-ref" in cmd:
-            return "refs/remotes/origin/main"
         raise AssertionError(f"Unexpected git command: {cmd}")
 
     return _side_effect
@@ -145,14 +154,14 @@ def test_commits_staged_changes_first(mock_repo_root, mock_generator) -> None:
             return "false"
         if cmd[:3] == ["git", "diff", "--cached"]:
             return "file.py"
-        if cmd[:2] == ["git", "diff"]:
+        if "diff" in cmd:
             return ""
+        if cmd == ["git", "rev-parse", "HEAD"]:
+            return "HEAD_HASH"
         if cmd[:2] == ["git", "--no-pager"] and "log" in cmd:
             return "commit 1\ncommit 2"
         if "merge-base" in cmd:
             return "BASE"
-        if "symbolic-ref" in cmd:
-            return "refs/remotes/origin/main"
         raise AssertionError(f"Unexpected git command: {cmd}")
 
     with (
@@ -199,9 +208,13 @@ def test_cancels_if_editor_exits_nonzero(
         ),
         patch("git_cai_cli.core.squash.get_git_editor", return_value="false"),
         patch("git_cai_cli.core.squash.sha256_of_file", return_value="hash"),
+        patch("git_cai_cli.core.squash._has_commits", return_value=True),
         patch("subprocess.run", return_value=MagicMock(returncode=1)),
+        pytest.raises(SystemExit) as exc,
     ):
         squash_branch()
+
+    assert exc.value.code == 1
 
 
 def test_performs_soft_reset_and_commit(
@@ -479,8 +492,10 @@ def test_squash_branch_with_squash_arg(mock_repo_root, mock_generator) -> None:
             return "false"
         if cmd[:3] == ["git", "diff", "--cached"]:
             return ""
-        if cmd[:2] == ["git", "diff"]:
+        if "diff" in cmd:
             return ""
+        if cmd == ["git", "rev-parse", "HEAD"]:
+            return "HEAD_HASH"
         if cmd[:2] == ["git", "--no-pager"] and "log" in cmd:
             return "commit 1\ncommit 2"
         raise AssertionError(f"Unexpected git command: {cmd}")
@@ -619,6 +634,7 @@ def test_editor_with_shell_metacharacters_is_not_expanded(
         patch("git_cai_cli.core.squash.sha256_of_file", side_effect=["a", "b"]),
         patch("subprocess.run", run_mock),
         patch("git_cai_cli.core.squash._has_upstream", return_value=False),
+        pytest.raises(SystemExit),
     ):
         squash_branch()
 
@@ -634,7 +650,7 @@ def test_editor_not_on_path_aborts_cleanly(
 ) -> None:
     """
     If the editor binary isn't on PATH, the squash flow logs a clear error
-    and returns — no fallback to shell=True.
+    and exits — no fallback to shell=True.
     """
     run_mock = MagicMock(return_value=MagicMock(returncode=0))
 
@@ -656,6 +672,7 @@ def test_editor_not_on_path_aborts_cleanly(
         patch("git_cai_cli.core.squash.sha256_of_file", return_value="hash"),
         patch("subprocess.run", run_mock),
         patch("git_cai_cli.core.squash._has_upstream", return_value=False),
+        pytest.raises(SystemExit),
     ):
         squash_branch()
 
@@ -684,51 +701,3 @@ def test_shallow_clone_aborts_with_clear_message(mock_repo_root, caplog) -> None
 
     assert "shallow clone" in caplog.text.lower()
     assert "git fetch --unshallow" in caplog.text
-
-
-# ---------------------------------------------------------------------------
-# F1.1 — squash editor cancel surfaces rollback instructions
-# ---------------------------------------------------------------------------
-
-
-def test_cancel_after_staged_commit_surfaces_rollback_instructions(
-    mock_repo_root, mock_generator, caplog
-) -> None:
-    """If the user has staged changes that get committed before the squash
-    summary editor is opened, and they then cancel the editor, we must
-    point them at `git reset HEAD~1 --soft` so they can recover."""
-
-    def git_side_effect(cmd, text=True, **kwargs) -> str:
-        if cmd[:3] == ["git", "rev-parse", "--is-shallow-repository"]:
-            return "false"
-        if cmd[:3] == ["git", "diff", "--cached"]:
-            return "file.py"
-        if cmd[:2] == ["git", "diff"]:
-            return ""
-        if cmd[:2] == ["git", "--no-pager"] and "log" in cmd:
-            return "commit 1\ncommit 2"
-        if "merge-base" in cmd:
-            return "BASE"
-        if "symbolic-ref" in cmd:
-            return "refs/remotes/origin/main"
-        raise AssertionError(f"Unexpected git command: {cmd}")
-
-    caplog.set_level("WARNING")
-
-    with (
-        patch("git_cai_cli.core.squash.find_git_root", return_value=mock_repo_root),
-        patch("git_cai_cli.core.squash.git_diff_excluding", return_value="diff"),
-        patch("subprocess.check_output", side_effect=git_side_effect),
-        patch("git_cai_cli.core.squash.commit_with_edit_template", return_value=1),
-        patch(
-            "git_cai_cli.core.squash.load_config", return_value={"default": "openai"}
-        ),
-        patch("git_cai_cli.core.squash.load_token", return_value="token"),
-        patch(
-            "git_cai_cli.core.squash.CommitMessageGenerator",
-            return_value=mock_generator,
-        ),
-    ):
-        squash_branch()
-
-    assert "git reset HEAD~1 --soft" in caplog.text

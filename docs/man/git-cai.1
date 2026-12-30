@@ -2,12 +2,12 @@
 .\"     Title: git-cai
 .\"    Author: Thorsten Foltz
 .\" Generator: Asciidoctor 2.0.26
-.\"      Date: 2026-12-01
+.\"      Date: 2026-12-30
 .\"    Manual: \ \&
 .\"    Source: \ \&
 .\"  Language: English
 .\"
-.TH "GIT\-CAI" "1" "2026-12-01" "\ \&" "\ \&"
+.TH "GIT\-CAI" "1" "2026-12-30" "\ \&" "\ \&"
 .ie \n(.g .ds Aq \(aq
 .el       .ds Aq '
 .ss \n[.ss] 0
@@ -1195,8 +1195,9 @@ changed via \f(CRpr_file_name\fP. Configuration follows the same precedence as
 every other key (repository config wins; otherwise home config; otherwise
 built\-in defaults).
 .sp
-The base branch is auto\-detected in this order: \f(CRorigin/HEAD\fP, then local
-\f(CRmain\fP, then local \f(CRmaster\fP. Use \f(CR\-\-base\fP to override.
+The base branch is auto\-detected in this order: \f(CRorigin/HEAD\fP, \f(CRorigin/main\fP,
+local \f(CRmain\fP, \f(CRorigin/master\fP, local \f(CRmaster\fP. The remote branch comes first
+because a local one is often outdated. Use \f(CR\-\-base\fP to override.
 .sp
 Cannot be combined with \f(CR\-\-amend\fP, \f(CR\-\-list\fP, \f(CR\-\-squash\fP, or \f(CR\-\-update\fP.
 Can be combined with \f(CR\-\-context\fP to inject extra context (e.g. a ticket
@@ -1217,8 +1218,8 @@ git cai \-r \-x "Closes JIRA\-1234"
 \-\-base BRANCH
 .RS 4
 Explicit base branch for \f(CR\-\-PR\fP. Overrides the auto\-detection chain
-(\f(CRorigin/HEAD\fP \(-> \f(CRmain\fP \(-> \f(CRmaster\fP). Useful for repositories whose base
-branch is not \f(CRmain\fP/\f(CRmaster\fP or that lack \f(CRorigin/HEAD\fP.
+(\f(CRorigin/HEAD\fP \(-> \f(CRorigin/main\fP \(-> \f(CRmain\fP \(-> \f(CRorigin/master\fP \(-> \f(CRmaster\fP).
+Useful for repositories whose base branch has another name.
 .sp
 Only meaningful in combination with \f(CR\-\-PR\fP (\f(CR\-r\fP).
 .sp
@@ -1264,7 +1265,9 @@ messages, sends them to the LLM, and opens the editor for review. After
 confirmation, a soft reset is performed and the squashed commit is created.
 .sp
 Without an argument, all commits since the branch diverged from the base
-branch are squashed (default behaviour).
+branch are squashed (default behaviour). The base branch is detected as for
+\f(CR\-\-PR\fP. If there is none, or you are on it, git\-cai changes nothing and asks
+for a number instead.
 .sp
 With a number \f(CRN\fP, the last N commits are squashed. If N exceeds the number
 of commits on this branch (since it diverged), a warning is shown and
@@ -1276,6 +1279,9 @@ commit are squashed. The commit must exist in the current branch history.
 .sp
 This rewrites history. A force push is required to update a remote branch.
 git\-cai will prompt before executing the force push.
+.sp
+If the squash commit fails, for example because a hook rejects it, the branch
+is restored. A cancelled or failed squash exits with a nonzero code.
 .sp
 .if n .RS 4
 .nf
@@ -1295,6 +1301,8 @@ is 30 seconds for remote providers, 60 seconds for Copilot and for Gemini (Flash
 Lite can queue for up to 30 seconds) and 300 seconds for Ollama (since local generation can be
 significantly slower). The override applies uniformly to whichever provider is
 selected for this run, including those with their own \f(CR<provider>.timeout\fP.
+A request that timed out is not repeated, because the provider may still
+process and bill it.
 .sp
 To change the default permanently, set \f(CRtimeout: <seconds>\fP in
 \f(CRcai_config.yml\fP or the home config:
@@ -1846,6 +1854,10 @@ If present, it replaces the home config for that repository.
 Tokens can be loaded from everywhere defined within "load_tokens_from"
 in cai_config.yml
 .sp
+Every config file git\-cai generates (first run, \f(CR\-g\fP, \f(CR\-\-init\fP) lists all
+settings with a short comment above each one. \f(CR\-S\fP and \f(CR\-H\fP keep those
+comments when they rewrite the file; comments you add yourself are not kept.
+.sp
 Available configuration keys:
 .sp
 .RS 4
@@ -1952,8 +1964,9 @@ command line tool of the vendor instead of the API (\f(CRtrue\fP/\f(CRfalse\fP, 
 secrets before sending to the LLM (\f(CRtrue\fP/\f(CRfalse\fP, default \f(CRtrue\fP). On a
 match the send is blocked and you are asked to confirm (or pass
 \f(CR\-\-allow\-secrets\fP); each finding reports the file and line. Only distinctive
-credential formats are flagged (private keys, AWS/GitHub/Slack/Google/OpenAI
-keys); obvious placeholders (values containing \f(CRexample\fP, \f(CRsample\fP, \f(CRdummy\fP,
+credential formats are flagged (private keys and AWS, Anthropic, OpenAI,
+OpenRouter, Groq, xAI, GitHub, Slack and Google keys, but not Mistral keys,
+which have no recognizable format); obvious placeholders (values containing \f(CRexample\fP, \f(CRsample\fP, \f(CRdummy\fP,
 and repeated\-character filler) are ignored. Local providers (Ollama) skip the
 scan, since nothing leaves the machine. Custom providers are always scanned,
 even with \f(CRrequires_token: false\fP, since the diff may leave the machine. When you confirm a flagged send in an
@@ -2136,7 +2149,8 @@ existing content is kept below the newly generated section.
 .  IP \(bu 2.3
 .\}
 \f(CRchangelog_prompt_file\fP \(em path to a custom Markdown prompt file used by
-\f(CR\-\-changelog\fP (fallback chain: configured path \(->
+\f(CR\-\-changelog\fP, which builds a Keep a Changelog section from the commits
+since the last tag (fallback chain: configured path \(->
 \f(CR~/.config/cai/changelog_prompt.md\fP \(-> built\-in fallback).
 .RE
 .sp
@@ -2162,7 +2176,8 @@ section to the changelog file instead of printing it to stdout
 .  IP \(bu 2.3
 .\}
 \f(CRexplain_prompt_file\fP \(em path to a custom Markdown prompt file used by
-\f(CR\-\-explain\fP (same fallback chain, with
+\f(CR\-\-explain\fP, which describes a change in plain prose without committing
+(same fallback chain, with
 \f(CR~/.config/cai/explain_prompt.md\fP as the middle step).
 .RE
 .sp
@@ -2175,7 +2190,8 @@ section to the changelog file instead of printing it to stdout
 .  IP \(bu 2.3
 .\}
 \f(CRsplit_prompt_file\fP \(em path to a custom Markdown prompt file used by
-\f(CR\-\-split\fP (same fallback chain, with \f(CR~/.config/cai/split_prompt.md\fP as
+\f(CR\-\-split\fP, which suggests how to break a staged change into smaller
+commits (same fallback chain, with \f(CR~/.config/cai/split_prompt.md\fP as
 the middle step).
 .RE
 .sp
@@ -2188,7 +2204,8 @@ the middle step).
 .  IP \(bu 2.3
 .\}
 \f(CRrelease_prompt_file\fP \(em path to a custom Markdown prompt file used by
-\f(CR\-\-release\fP (same fallback chain, with \f(CR~/.config/cai/release_prompt.md\fP as
+\f(CR\-\-release\fP, which writes release notes grouped by change type from the
+commits since the last tag (same fallback chain, with \f(CR~/.config/cai/release_prompt.md\fP as
 the middle step).
 .RE
 .sp
@@ -2276,6 +2293,19 @@ The \f(CR\-\-timeout\fP flag overrides both.
 .  sp -1
 .  IP \(bu 2.3
 .\}
+\f(CRollama.startup_timeout\fP \(em seconds to wait for \f(CRollama serve\fP to come up
+when git\-cai starts the server itself (default \f(CR8\fP). Raise it on slow
+machines where the server needs longer to accept requests.
+.RE
+.sp
+.RS 4
+.ie n \{\
+\h'-04'\(bu\h'+03'\c
+.\}
+.el \{\
+.  sp -1
+.  IP \(bu 2.3
+.\}
 \f(CRstats\fP \(em opt in to local\-only usage analytics (\f(CRtrue\fP/\f(CRfalse\fP,
 default \f(CRfalse\fP). When enabled, every generation appends one row to
 \f(CR~/.local/share/git\-cai/stats.db\fP capturing kind (\f(CRcommit\fP, \f(CRamend\fP,
@@ -2284,6 +2314,19 @@ model, token counts, real LLM latency, and a snapshot of the active
 settings (language, style, emoji, temperature, prompt file). No diff
 content, commit messages, or file paths are stored. View the rollup
 with \f(CRgit cai \-z\fP (\f(CR\-\-stats\fP).
+.RE
+.sp
+.RS 4
+.ie n \{\
+\h'-04'\(bu\h'+03'\c
+.\}
+.el \{\
+.  sp -1
+.  IP \(bu 2.3
+.\}
+\f(CRstats_db_path\fP \(em custom location of the stats database. Empty (the
+default) means \f(CR$XDG_DATA_HOME/git\-cai/stats.db\fP, usually
+\f(CR~/.local/share/git\-cai/stats.db\fP.
 .RE
 .SH "FILES"
 .sp
@@ -2311,8 +2354,10 @@ config entirely for that repository.
 .sp
 \f(CR<repo\-root>/.caiignore\fP
 .RS 4
-Optional ignore file. Patterns are appended as exclusions when git\-cai runs
-\f(CRgit diff \-\-cached\fP.
+Optional ignore file with the same syntax as \f(CR.gitignore\fP. Matching files are
+left out of every diff that git\-cai sends, including those of \f(CR\-\-amend\fP,
+\f(CR\-\-explain\fP and \f(CR\-\-split\fP. Their names can still appear in the file lists of
+\f(CR\-\-split\fP, \f(CR\-\-PR\fP and \f(CR\-\-changelog\fP.
 .RE
 .SH "EDITOR"
 .sp

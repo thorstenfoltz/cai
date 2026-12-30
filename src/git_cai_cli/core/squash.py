@@ -3,13 +3,13 @@ Squash all commits in the current branch into a single commit with an LLM-genera
 """
 
 import logging
-import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import NoReturn
 
 import typer
 from git_cai_cli.core.config import (
@@ -20,11 +20,15 @@ from git_cai_cli.core.config import (
 )
 from git_cai_cli.core.gitutils import (
     _has_upstream,
+    _normalize_editor,
     append_branch,
     append_signoff,
     apply_diff_limit,
+    changed_files_range,
     commit_with_edit_template,
+    detect_base_branch,
     find_git_root,
+    get_current_branch,
     get_git_editor,
     git_diff_excluding,
     repo_name_from_root,
@@ -39,38 +43,27 @@ log = logging.getLogger(__name__)
 
 
 def _get_branch_base() -> str:
-    """
-    Determine commit where the branch diverged
-    """
-    # Try remote default branch (origin/main, origin/master, etc.)
-    try:
-        ref = subprocess.check_output(
-            ["git", "symbolic-ref", "refs/remotes/origin/HEAD"], text=True
-        ).strip()
-        default_branch = ref.replace("refs/remotes/", "")
-        log.info("Using default branch for base detection: %s", default_branch)
-        base = subprocess.check_output(
-            ["git", "merge-base", "--fork-point", default_branch, "HEAD"], text=True
-        ).strip()
-        return base
-    except subprocess.CalledProcessError as e:
-        log.info(
-            "Unable to determine default branch. Falling back to initial commit..."
-        )
-        log.debug("Default branch detection failed: %r", e)
+    """Return the commit where the branch diverged from its base branch.
 
-    # Fallback to repo root commit
-    try:
-        base = subprocess.check_output(
-            ["git", "rev-list", "--max-parents=0", "HEAD"], text=True
-        ).strip()
-        log.info("Using repository root commit as base: %s", base)
-        return base
+    Raises ValueError if it cannot be determined. There is no fallback on
+    purpose: a base that is too old squashes commits of other branches.
+    """
+    base_branch = detect_base_branch()
+    if base_branch == get_current_branch():
+        raise ValueError(f"You are on the base branch '{base_branch}' itself.")
+    log.info("Using base branch: %s", base_branch)
 
-    except subprocess.CalledProcessError as e:
-        # This case is extremely rare and would be truly unexpected.
-        log.debug("Failed to determine repository root commit: %r", e)
-        raise
+    # --fork-point also copes with a rewritten base branch, but it relies on
+    # the reflog and finds nothing if the branch started at an older commit.
+    for option in (["--fork-point"], []):
+        try:
+            return subprocess.check_output(
+                ["git", "merge-base", *option, base_branch, "HEAD"], text=True
+            ).strip()
+        except subprocess.CalledProcessError as e:
+            log.debug("No merge base with options %s: %r", option, e)
+
+    raise ValueError(f"This branch has no commit in common with '{base_branch}'.")
 
 
 def _count_commits_on_branch(merge_base: str) -> int:
@@ -132,8 +125,11 @@ def _resolve_squash_target(squash_arg: str) -> str:
             )
             sys.exit(1)
 
-        merge_base = _get_branch_base()
-        branch_commits = _count_commits_on_branch(merge_base)
+        try:
+            branch_commits = _count_commits_on_branch(_get_branch_base())
+        except ValueError as e:
+            log.debug("Not checking the number of commits on the branch: %s", e)
+            branch_commits = count
 
         if count > branch_commits:
             log.warning(
@@ -200,6 +196,54 @@ def _has_commits() -> bool:
         ).returncode
         == 0
     )
+
+
+def _edit_message(message: str) -> str | None:
+    """Let the user edit ``message``; None means the squash is cancelled."""
+    with tempfile.NamedTemporaryFile("w", delete=False, encoding="utf-8") as tf:
+        tf.write(message)
+        tf.flush()
+        tf_name = Path(tf.name)
+
+    try:
+        original_hash = sha256_of_file(tf_name)
+
+        editor = get_git_editor()
+        argv = _normalize_editor(editor)
+        if not shutil.which(argv[0]):
+            log.error(
+                "Editor %r not found in PATH; please set GIT_EDITOR properly.",
+                editor,
+            )
+            return None
+
+        if subprocess.run(argv + [str(tf_name)], check=False).returncode != 0:
+            log.info("Editor exited non-zero — squash cancelled.")
+            return None
+
+        if sha256_of_file(tf_name) == original_hash:
+            log.info("Squash cancelled (user did not save message).")
+            return None
+
+        edited = tf_name.read_text(encoding="utf-8").strip()
+        if not edited:
+            log.info("Squash cancelled (empty message).")
+            return None
+        return edited
+    finally:
+        tf_name.unlink(missing_ok=True)
+
+
+def _exit_without_squash(staged_were_committed: bool) -> NoReturn:
+    """Exit with an error code, so `git cai -s && git push` stops here."""
+    if staged_were_committed:
+        log.warning(
+            "Your staged changes were already committed before the squash step "
+            "ran. To roll that commit back into the staging area without losing "
+            "any work, run:\n\n"
+            "    git reset HEAD~1 --soft\n"
+        )
+    sys.exit(1)
 
 
 def squash_branch(
@@ -340,16 +384,9 @@ def squash_branch(
                     log.error("%s", e)
                     sys.exit(1)
 
-            result = commit_with_edit_template(msg)
-            if result != 0:
-                log.warning(
-                    "Commit aborted — squash cancelled.\n"
-                    "Your previously staged changes were already committed before "
-                    "the squash step ran. To roll that commit back into the staging "
-                    "area without losing any work, run:\n\n"
-                    "    git reset HEAD~1 --soft\n"
-                )
-                return
+            if commit_with_edit_template(msg) != 0:
+                log.warning("Squash cancelled. Your changes are still staged.")
+                sys.exit(1)
 
         else:
             if unstaged:
@@ -367,7 +404,13 @@ def squash_branch(
         if squash_arg:
             merge_base = _resolve_squash_target(squash_arg)
         else:
-            merge_base = _get_branch_base()
+            try:
+                merge_base = _get_branch_base()
+            except ValueError as e:
+                log.error(
+                    "%s Pass the number of commits to squash instead: git cai -s N", e
+                )
+                sys.exit(1)
 
         # 3) Summarize commit history
         commit_log = subprocess.check_output(
@@ -382,7 +425,7 @@ def squash_branch(
         ).strip()
 
         if not commit_log:
-            log.info("Nothing to squash — branch contains only one commit.")
+            log.info("Nothing to squash — no commits since %s.", merge_base[:10])
             return
 
         commit_log = apply_diff_limit(commit_log, config)
@@ -391,10 +434,8 @@ def squash_branch(
 
         # File counts across the squashed range, so a mixed code+docs squash is
         # classified by the functional change rather than as docs.
-        changed = subprocess.check_output(
-            ["git", "diff", "--name-only", f"{merge_base}..HEAD"], text=True
-        ).splitlines()
-        generator.set_changed_files(changed)
+        changed = changed_files_range(f"{merge_base}..HEAD")
+        generator.set_changed_files(changed.splitlines())
 
         start = time.perf_counter() if measure else None
 
@@ -441,44 +482,21 @@ def squash_branch(
             "Opening editor for final squash commit message. Save = continue, exit w/o save = cancel."
         )
 
-        # write to temp file
-        with tempfile.NamedTemporaryFile("w", delete=False, encoding="utf-8") as tf:
-            tf.write(summary_message)
-            tf.flush()
-            tf_name = Path(tf.name)
-
-        try:
-            original_hash = sha256_of_file(tf_name)
-
-            editor = get_git_editor()
-            parts = shlex.split(editor)
-            if not parts or not shutil.which(parts[0]):
-                log.error(
-                    "Editor %r not found in PATH; please set GIT_EDITOR properly.",
-                    editor,
-                )
-                return
-
-            rc = subprocess.run(parts + [str(tf_name)], check=False).returncode
-
-            if rc != 0:
-                log.info("Editor exited non-zero — squash cancelled.")
-                return
-
-            new_hash = sha256_of_file(tf_name)
-
-            if new_hash == original_hash:
-                log.info("Squash cancelled (user did not save message).")
-                return
-
-            # User saved → read message into final_message
-            final_message = tf_name.read_text(encoding="utf-8").strip()
-        finally:
-            tf_name.unlink(missing_ok=True)
+        final_message = _edit_message(summary_message)
+        if final_message is None:
+            _exit_without_squash(bool(staged))
 
         # 5) Perform squash
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
         subprocess.run(["git", "reset", "--soft", merge_base], check=True)
-        subprocess.run(["git", "commit", "-m", final_message], check=True)
+        try:
+            subprocess.run(["git", "commit", "-m", final_message], check=True)
+        except (subprocess.CalledProcessError, KeyboardInterrupt):
+            # A hook or signing failed, or the user interrupted it. Without this
+            # the original commits would only be left in the reflog.
+            subprocess.run(["git", "reset", "--soft", head], check=True)
+            log.error("The squash commit failed. The branch was restored.")
+            _exit_without_squash(bool(staged))
 
         log.info("🎉 Branch successfully squashed into one commit. ✅")
 
